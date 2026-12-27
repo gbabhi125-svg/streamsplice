@@ -1,0 +1,18 @@
+{
+  "listen": "127.0.0.1:8080",
+  "gateway_keys_env": "GATEWAY_KEYS",
+  "trust_proxy": false,
+  "rate_limit": { "per_minute": 60, "burst": 10 },
+  "breaker": { "failures": 3, "cooldown": "20s" },
+  "timeouts": { "first_token": "15s", "idle": "10s", "attempt": "60s", "total": "5m" },
+  "providers": {
+    "groq": { "base_url": "https://api.groq.com/openai/v1", "key_env": "GROQ_API_KEY" },
+    "gemini": { "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "key_env": "GEMINI_API_KEY" }
+  },
+  "routes": {
+    "chat": [
+      { "provider": "groq", "model": "openai/gpt-oss-120b" },
+      { "provider": "gemini", "model": "gemini-3.5-flash-lite" }
+    ]
+  }
+}

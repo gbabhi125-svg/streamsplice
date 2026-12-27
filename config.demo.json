@@ -1,0 +1,16 @@
+{
+  "listen": "0.0.0.0:8080",
+  "breaker": { "failures": 3, "cooldown": "20s" },
+  "providers": {
+    "ok": { "base_url": "http://chaos:9000/ok" },
+    "down": { "base_url": "http://chaos:9000/down" },
+    "cut": { "base_url": "http://chaos:9000/cut/20" },
+    "stall": { "base_url": "http://chaos:9000/stall/20" }
+  },
+  "routes": {
+    "healthy": [{ "provider": "ok", "model": "m" }],
+    "outage": [{ "provider": "down", "model": "m" }, { "provider": "ok", "model": "m" }],
+    "cut": [{ "provider": "cut", "model": "m" }, { "provider": "ok", "model": "m" }],
+    "stall": [{ "provider": "stall", "model": "m" }, { "provider": "ok", "model": "m" }]
+  }
+}

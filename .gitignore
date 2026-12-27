@@ -1,0 +1,6 @@
+/config.json
+/gateway
+/chaos
+/demo
+*.exe
+.env

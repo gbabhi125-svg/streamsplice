@@ -1,0 +1,10 @@
+services:
+  chaos:
+    build: .
+    entrypoint: ["/chaos", "-listen", "0.0.0.0:9000"]
+    command: []
+  gateway:
+    build: .
+    depends_on: [chaos]
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["./config.demo.json:/etc/streamsplice/config.json:ro"]
