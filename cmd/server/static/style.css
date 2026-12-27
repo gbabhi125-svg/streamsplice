@@ -67,6 +67,8 @@ textarea { display: block; width: 100%; font: inherit; font-size: 1.1875rem; lin
 .hero { position: relative; }
 .rig { min-width: 0; }
 .board { position: relative; z-index: 2; aspect-ratio: 1 / .83; margin-inline: -.875rem; pointer-events: none; }
+/* A picture of the desk stands in until the real one has loaded. */
+#still img { position: absolute; left: -2%; top: -14%; width: 104%; height: 152%; max-width: none; }
 #scene { position: absolute; left: -2%; top: -14%; width: 104%; height: 152%; }
 #scene.flat { left: 0; top: 0; width: 100%; height: 100%; pointer-events: auto; }
 .keys { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: .375rem; margin-top: .375rem; padding: .5rem; background: var(--ink); }
@@ -192,7 +194,7 @@ td { padding: .125rem 0 .75rem; }
   .lead { margin-top: 1.125rem; }
   #form { margin-top: 1.5rem; }
   .board { margin-inline: 0; aspect-ratio: 1 / .68; }
-  #scene { left: -30%; top: -10%; width: 140%; height: 144%; }
+  #scene, #still img { left: -30%; top: -10%; width: 140%; height: 144%; }
   .keys { margin-inline: 7%; }
   .sheet { margin-inline: 9%; }
   .how ol { grid-template-columns: repeat(4, 1fr); gap: 0; }

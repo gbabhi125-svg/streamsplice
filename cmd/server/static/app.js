@@ -46,6 +46,7 @@ const boardOptions = () => ({
 
 async function useFlatBoard() {
   const { createFlatBoard } = await import("./flat.js");
+  $("still")?.remove();
   board = createFlatBoard($("scene"), boardOptions());
   drawBoard();
 }
@@ -61,8 +62,10 @@ let sound = null;
     const { createBoard } = await import("./board.js");
     board = await createBoard($("scene"), boardOptions());
   } catch { /* fall through to the drawing */ }
-  if (board) drawBoard();
-  else useFlatBoard();
+  if (board) {
+    drawBoard();
+    setTimeout(() => $("still")?.remove(), 120); // by now the first frame is up
+  } else useFlatBoard();
 })();
 
 const say = (text) => { $("status").textContent = text; };
