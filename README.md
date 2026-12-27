@@ -42,6 +42,10 @@ The other 3 broke at a point where the text really did repeat itself ("the packe
 
 These numbers test the gateway, not the models. The fake provider knows the exact text it was going to say. A real second model finishes the thought in its own words, and a small one can make a clumsy join.
 
+A join between real models, from the live page. GPT-OSS 120B on Groq was killed at the bar, and Gemini Flash-Lite carried on:
+
+> The cat first rotates its head to face **|** the ground. Next, it twists its flexible spine and aligns its front paws, then arches its back to protect its internal organs
+
 ## Use it with real providers
 
 Copy `config.example.json` to `config.json`, then set your keys.

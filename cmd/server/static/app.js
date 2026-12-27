@@ -19,7 +19,7 @@ let run = null; // the answer in progress: { id, speaker }
 
 // ---- light
 
-const scene = window.createScene($("scene"));
+const scene = window.createScene($("scene")) || window.createFlatScene($("scene"));
 
 function placeLight() {
   if (!scene) return;

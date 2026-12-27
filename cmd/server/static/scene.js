@@ -316,3 +316,73 @@ void main() {
     }
   }
 };
+
+// The same picture without WebGL: drawn once whenever something changes.
+window.createFlatScene = function createFlatScene(old) {
+  const canvas = old.cloneNode();
+  old.replaceWith(canvas);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const COLORS = ["#7cc4ff", "#ffb962", "#6ce8ae"];
+  let tops = [0, 0, 0];
+  let lens = [0, 0, 0, 0];
+  let states = ["ready", "ready", "ready"];
+
+  function line(color, width, glow, draw) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = glow;
+    ctx.beginPath();
+    draw();
+    ctx.stroke();
+  }
+
+  function draw() {
+    const box = canvas.getBoundingClientRect();
+    const ratio = Math.min(devicePixelRatio || 1, 2);
+    canvas.width = box.width * ratio;
+    canvas.height = box.height * ratio;
+    ctx.scale(ratio, ratio);
+    ctx.lineCap = "round";
+    const [cx, cy, half, r] = lens;
+    const speaker = states.indexOf("writing");
+    states.forEach((state, i) => {
+      const x = cx + (i - 1) * 9;
+      ctx.globalAlpha = { ready: 0.6, waiting: 0.4, writing: 1, dead: 0.35 }[state];
+      ctx.setLineDash(state === "dead" ? [cy * 0.3, cy * 0.28, 999] : []);
+      line(COLORS[i], state === "writing" ? 5 : 3.5, state === "writing" ? 22 : 0, () => {
+        ctx.moveTo(tops[i], 0);
+        ctx.bezierCurveTo(tops[i], cy * 0.55, x, cy * 0.45, x, cy - r);
+      });
+    });
+    ctx.setLineDash([]);
+    ctx.globalAlpha = speaker < 0 ? 0.35 : 1;
+    const out = speaker < 0 ? "#a9c7c4" : COLORS[speaker];
+    line(out, speaker < 0 ? 3.5 : 5, speaker < 0 ? 0 : 22, () => {
+      ctx.moveTo(cx, cy + r);
+      ctx.lineTo(cx, box.height);
+    });
+    ctx.globalAlpha = 1;
+    const glass = ctx.createLinearGradient(0, cy - r, 0, cy + r);
+    glass.addColorStop(0, "#4b767d");
+    glass.addColorStop(0.35, "#17464f");
+    glass.addColorStop(1, "#0f3a43");
+    ctx.shadowColor = out;
+    ctx.shadowBlur = speaker < 0 ? 0 : 18;
+    ctx.fillStyle = glass;
+    ctx.beginPath();
+    ctx.roundRect(cx - half, cy - r, half * 2, r * 2, r);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = "rgb(234 246 243 / .45)";
+    ctx.stroke();
+  }
+
+  return {
+    place(newTops, newLens) { tops = newTops; lens = newLens; draw(); },
+    state(next) { states = next; draw(); },
+    word() {},
+  };
+};
