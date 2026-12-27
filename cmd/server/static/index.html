@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StreamSplice: kill the AI provider while it is answering</title>
+<meta name="description" content="A gateway in Go that passes a half-finished AI answer to the next provider, inside the same stream. Try to break it.">
+<meta property="og:title" content="StreamSplice">
+<meta property="og:description" content="Kill the AI provider while it is answering. The answer carries on.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/barlow-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <span class="name">StreamSplice</span>
+  <a href="https://github.com/gbabhi125-svg/streamsplice">Code on GitHub</a>
+</header>
+
+<main>
+  <h1>Kill the AI provider while it is answering</h1>
+  <p class="lead">StreamSplice is a gateway written in Go. When a provider dies half way through an answer, the next one finishes it, in the same stream. Start an answer, then cut the line.</p>
+
+  <section class="bench" aria-label="Live test">
+    <div class="lines">
+      <div class="trio">
+      <div class="line" data-p="a">
+        <span class="who">Provider A</span>
+        <span class="cable" aria-hidden="true"><i></i><i></i></span>
+        <span class="state">Ready</span>
+        <button type="button" class="kill">Kill A</button>
+      </div>
+      <div class="line" data-p="b">
+        <span class="who">Provider B</span>
+        <span class="cable" aria-hidden="true"><i></i><i></i></span>
+        <span class="state">Ready</span>
+        <button type="button" class="kill">Kill B</button>
+      </div>
+      <div class="line" data-p="c">
+        <span class="who">Provider C</span>
+        <span class="cable" aria-hidden="true"><i></i><i></i></span>
+        <span class="state">Ready</span>
+        <button type="button" class="kill">Kill C</button>
+      </div>
+      </div>
+      <button type="button" id="start">Start the answer</button>
+      <p id="status" role="status">You can also kill a provider before you start.</p>
+    </div>
+
+    <div class="sheets">
+      <article class="sheet">
+        <h2>Through the gateway</h2>
+        <p class="answer" id="gateway"></p>
+        <p class="result" id="gateway-result">Each provider writes in its own colour, so you can see where they were joined.</p>
+      </article>
+      <article class="sheet direct">
+        <h2>Straight to provider A</h2>
+        <p class="answer" id="direct"></p>
+        <p class="result" id="direct-result">The same answer with nothing in between.</p>
+      </article>
+    </div>
+  </section>
+
+  <p class="note">The three providers are simulated, so breaking them costs nothing. The gateway is the code in the repository, and killing a provider drops a real connection.</p>
+
+  <section class="more">
+    <div>
+      <h2>Call it from a terminal</h2>
+      <p>It speaks the OpenAI chat API. The route <code>cut</code> loses its provider after 30 words. Look for the line that starts with <code>: spliced</code>.</p>
+      <pre id="curl"></pre>
+      <button type="button" id="copy">Copy command</button>
+    </div>
+    <div>
+      <h2>How it did in testing</h2>
+      <table>
+        <tr><th scope="row">Answers started on providers that mostly break</th><td>5,000</td></tr>
+        <tr><th scope="row">Finished without the gateway</th><td>771</td></tr>
+        <tr><th scope="row">Finished through the gateway</th><td>5,000</td></tr>
+        <tr><th scope="row">Matched the unbroken text exactly</th><td>4,997</td></tr>
+        <tr><th scope="row">Added wait for the first word, typical</th><td>0.27 ms</td></tr>
+      </table>
+      <p>Measured against simulated providers on a 2-core machine. The three that differ lost a phrase that really was repeated in the text.</p>
+    </div>
+    <div>
+      <h2>What it will not do</h2>
+      <p>It does not join tool calls or JSON output. Half a JSON object finished by another model is not safe to trust, so the caller gets an error instead.</p>
+      <p>A real second model finishes the thought in its own words. It does not know what the first one was going to say.</p>
+    </div>
+  </section>
+</main>
+
+<footer>Built by <a href="https://gbabhilash-portfolio.vercel.app">G B Abhilash</a></footer>
+</body>
+</html>

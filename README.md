@@ -14,6 +14,8 @@ go run ./cmd/demo
 
 This starts the gateway and a fake provider that fails on purpose, then shows an outage, a mid-answer cut, 1,000 answers under random failures, and the latency the gateway adds.
 
+To run the live page on your own machine, use `go run ./cmd/server` and open http://localhost:3000. You can kill three providers while they write.
+
 ## Results
 
 Measured with `go run ./cmd/demo -n 5000` on a 2-core Linux machine, against the fake provider.
