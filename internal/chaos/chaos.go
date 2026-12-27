@@ -11,8 +11,8 @@
 //	/stall/12   goes silent after 12 tokens
 //	/flaky/a    mostly cuts at a random point, chosen from the prompt
 //
-// It continues a half-finished answer the way a real model tends to: it often
-// repeats the last few words first.
+// It continues a half-finished answer the way a real model tends to, by
+// repeating a few words first.
 package chaos
 
 import (
@@ -141,7 +141,7 @@ func Handler(delay time.Duration) http.Handler {
 			}
 			s.send(map[string]string{"content": t}, nil)
 		}
-		s.finish()
+		s.finish("stop")
 	})
 }
 
@@ -167,8 +167,8 @@ func (s *stream) send(delta map[string]string, finish any) {
 	s.w.(http.Flusher).Flush()
 }
 
-func (s *stream) finish() {
-	s.send(map[string]string{}, "stop")
+func (s *stream) finish(reason string) {
+	s.send(map[string]string{}, reason)
 	fmt.Fprint(s.w, "data: [DONE]\n\n")
 }
 
@@ -186,7 +186,9 @@ func resumed(msgs []message) bool {
 }
 
 // rest returns the part of full that has not been said. If the caller sent
-// back half an answer, it starts there, after repeating up to three words.
+// back half an answer, it starts there, after repeating some of it. Half of
+// the time it repeats the last five words without a space in front, as asked.
+// Otherwise it repeats up to three words with one, as models also do.
 func rest(full string, msgs []message) string {
 	if !resumed(msgs) {
 		return full
@@ -195,11 +197,18 @@ func rest(full string, msgs []message) string {
 	if !strings.HasPrefix(full, sent) {
 		return "[resumed text does not match]"
 	}
+	rnd := seeded(msgs[len(msgs)-3].Content, sent)
+	asked := rnd.IntN(2) == 0
+	repeat := rnd.IntN(4)
+	if asked {
+		repeat = 5
+	}
 	at := len(sent)
-	for range seeded(msgs[len(msgs)-3].Content, sent).IntN(4) {
-		if i := strings.LastIndexByte(full[:at], ' '); i >= 0 {
-			at = i
-		}
+	for range repeat {
+		at = max(0, strings.LastIndexByte(full[:at], ' '))
+	}
+	if asked {
+		return strings.TrimPrefix(full[at:], " ")
 	}
 	return full[at:]
 }

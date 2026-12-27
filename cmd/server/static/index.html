@@ -22,23 +22,35 @@
   <h1>Kill the AI provider while it is answering</h1>
   <p class="lead">StreamSplice is a gateway written in Go. When a provider dies half way through an answer, the next one finishes it, in the same stream. Start an answer, then cut the line.</p>
 
+  <form id="mode" hidden>
+    <fieldset>
+      <legend>Who should answer?</legend>
+      <label><input type="radio" name="mode" value="sim" checked> Simulated providers</label>
+      <label><input type="radio" name="mode" value="real"> Real AI models</label>
+    </fieldset>
+    <div id="ask" hidden>
+      <label for="question">Your question</label>
+      <textarea id="question" rows="2" maxlength="300">Why does the sky turn red at sunset?</textarea>
+    </div>
+  </form>
+
   <section class="bench" aria-label="Live test">
     <div class="lines">
       <div class="trio">
       <div class="line" data-p="a">
-        <span class="who">Provider A</span>
+        <span class="who">Provider A<span class="model"></span></span>
         <span class="cable" aria-hidden="true"><i></i><i></i></span>
         <span class="state">Ready</span>
         <button type="button" class="kill">Kill A</button>
       </div>
       <div class="line" data-p="b">
-        <span class="who">Provider B</span>
+        <span class="who">Provider B<span class="model"></span></span>
         <span class="cable" aria-hidden="true"><i></i><i></i></span>
         <span class="state">Ready</span>
         <button type="button" class="kill">Kill B</button>
       </div>
       <div class="line" data-p="c">
-        <span class="who">Provider C</span>
+        <span class="who">Provider C<span class="model"></span></span>
         <span class="cable" aria-hidden="true"><i></i><i></i></span>
         <span class="state">Ready</span>
         <button type="button" class="kill">Kill C</button>
@@ -55,14 +67,14 @@
         <p class="result" id="gateway-result">Each provider writes in its own colour, so you can see where they were joined.</p>
       </article>
       <article class="sheet direct">
-        <h2>Straight to provider A</h2>
+        <h2 id="direct-title">Straight to provider A</h2>
         <p class="answer" id="direct"></p>
         <p class="result" id="direct-result">The same answer with nothing in between.</p>
       </article>
     </div>
   </section>
 
-  <p class="note">The three providers are simulated, so breaking them costs nothing. The gateway is the code in the repository, and killing a provider drops a real connection.</p>
+  <p class="note" id="note">The three providers are simulated, so breaking them costs nothing. The gateway is the code in the repository, and killing a provider drops a real connection.</p>
 
   <section class="more">
     <div>
@@ -78,7 +90,7 @@
         <tr><th scope="row">Finished without the gateway</th><td>771</td></tr>
         <tr><th scope="row">Finished through the gateway</th><td>5,000</td></tr>
         <tr><th scope="row">Matched the unbroken text exactly</th><td>4,997</td></tr>
-        <tr><th scope="row">Added wait for the first word, typical</th><td>0.27 ms</td></tr>
+        <tr><th scope="row">Added wait for the first word, typical</th><td>0.25 ms</td></tr>
       </table>
       <p>Measured against simulated providers on a 2-core machine. The three that differ lost a phrase that really was repeated in the text.</p>
     </div>

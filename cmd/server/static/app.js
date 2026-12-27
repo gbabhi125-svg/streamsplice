@@ -9,6 +9,8 @@ const PROMPT = "How do you keep going when I kill a provider?";
 
 const dead = new Set();
 let run = null; // the answer in progress
+let models = []; // names of the real models, if the server has any
+let real = false; // whether the next answer comes from them
 
 function setLine(p, cls, text) {
   lines[p].className = "line " + cls;
@@ -70,15 +72,27 @@ function ask(url, model, headers) {
   });
 }
 
+function askReal(key) {
+  return fetch("ask", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ run: key, question: $("question").value }),
+  });
+}
+
 async function throughGateway(r, key) {
   const box = $("gateway");
   const result = $("gateway-result");
   const headers = Object.fromEntries(PROVIDERS.map((p) => ["X-Provider-Key-" + p, key]));
-  const response = await ask("v1/chat/completions", "live", headers);
+  const response = await (real ? askReal(key) : ask("v1/chat/completions", "live", headers));
   if (!response.ok) {
-    const why = response.status === 429
-      ? "You have started a lot of answers. Wait a few seconds and try again."
-      : "No provider was left to answer, and the gateway said so. Revive one and try again.";
+    let why = "No provider was left to answer, and the gateway said so. Revive one and try again.";
+    if (response.status === 400) why = "Type a question of up to 300 characters.";
+    if (response.status === 429) {
+      why = real
+        ? "Real answers are limited. Wait a minute, or switch to the simulated providers."
+        : "You have started a lot of answers. Wait a few seconds and try again.";
+    }
     result.textContent = why;
     result.className = "result bad";
     return;
@@ -93,7 +107,8 @@ async function throughGateway(r, key) {
     box.append(span);
     drawLines();
   };
-  speak((response.headers.get("X-Gateway-Target") || "a")[0]);
+  const first = (response.headers.get("X-Gateway-Target") || "a")[0];
+  speak(first);
 
   let length = 0;
   let joins = 0;
@@ -104,6 +119,7 @@ async function throughGateway(r, key) {
       if (!length && text) result.textContent = "Writing.";
       length += text.length;
       span.append(text);
+      if (real && !joins && first === "a") $("direct").append(text);
     },
     (comment) => {
       const m = comment.match(/^spliced from=(\w)\S* to=(\w)/);
@@ -119,6 +135,16 @@ async function throughGateway(r, key) {
     },
   );
   r.speaker = null;
+  if (real) {
+    const alone = $("direct").textContent.length;
+    const whole = end === "done" && !joins && first === "a";
+    $("direct-result").textContent = whole
+      ? `Complete: ${alone} characters.`
+      : alone
+        ? `The answer would have ended here, after ${alone} characters.`
+        : "Nothing. Provider A was dead before the first word.";
+    $("direct-result").className = "result " + (whole ? "good" : "bad");
+  }
   const times = joins === 1 ? "one join" : `${joins} joins`;
   if (end === "done") {
     result.textContent = joins
@@ -173,6 +199,7 @@ async function start() {
   const id = crypto.randomUUID();
   const already = dead.size ? "." + [...dead].join("") : "";
   run = { id, speaker: null };
+  $("mode").inert = true;
   for (const name of ["gateway", "direct"]) {
     $(name).replaceChildren();
     $(name + "-result").textContent = "Waiting for the first word.";
@@ -193,12 +220,15 @@ async function start() {
     $(name + "-result").textContent = "Could not reach the server. Check your connection and try again.";
     $(name + "-result").className = "result bad";
   };
-  await Promise.all([
-    throughGateway(run, id + already).catch(failed("gateway")),
-    straightToA(id + "-direct" + already).catch(failed("direct")),
-  ]);
+  const jobs = [throughGateway(run, id + already).catch(failed("gateway"))];
+  // A second real call would be a different answer, so real mode shows the
+  // first model's own words instead.
+  if (real) $("direct-result").textContent = "";
+  else jobs.push(straightToA(id + "-direct" + already).catch(failed("direct")));
+  await Promise.all(jobs);
 
   run = null;
+  $("mode").inert = false;
   $("start").disabled = false;
   $("start").textContent = dead.size ? "Revive all and run again" : "Run it again";
   $("status").textContent = "";
@@ -227,12 +257,50 @@ for (const p of PROVIDERS) {
     drawLines();
     const { id } = run;
     const calls = [kill(id, p)];
-    if (p === "a") calls.push(kill(id + "-direct", p));
+    if (p === "a" && !real) calls.push(kill(id + "-direct", p));
     const [landed] = await Promise.all(calls);
     if (!landed) $("status").textContent = "The kill did not reach the server. Run it again.";
     else if (lines[p].querySelector(".state").textContent === "Cutting the line") setLine(p, "dead", "Dead");
   });
 }
+
+const NOTES = {
+  sim: $("note").textContent,
+  real: "These are real models from Groq and Google, slowed to reading speed so that you have time to act. The second model has never seen the first one's plan. It gets the half answer and finishes it in its own words.",
+};
+
+function setMode(mode) {
+  real = mode === "real";
+  dead.clear();
+  PROVIDERS.forEach((p, i) => {
+    setLine(p, "", "Ready");
+    lines[p].querySelector(".model").textContent = real ? models[i] : "";
+  });
+  for (const name of ["gateway", "direct"]) {
+    $(name).replaceChildren();
+    $(name + "-result").className = "result";
+  }
+  $("ask").hidden = !real;
+  $("gateway-result").textContent = "Each provider writes in its own colour, so you can see where they were joined.";
+  $("direct-title").textContent = real ? "Without the gateway" : "Straight to provider A";
+  $("direct-result").textContent = real
+    ? "What the first model wrote before you cut it."
+    : "The same answer with nothing in between.";
+  $("note").textContent = NOTES[mode];
+  $("start").textContent = "Start the answer";
+  $("status").textContent = "You can also kill a provider before you start.";
+  drawLines();
+}
+
+$("mode").addEventListener("change", (e) => {
+  if (e.target.name === "mode") setMode(e.target.value);
+});
+$("mode").addEventListener("submit", (e) => e.preventDefault());
+
+fetch("models").then((r) => r.json()).then((names) => {
+  models = names;
+  $("mode").hidden = names.length !== PROVIDERS.length;
+}).catch(() => {}); // the simulated providers still work
 
 const command = `curl -N ${location.origin}/v1/chat/completions \\
   -H "Content-Type: application/json" \\

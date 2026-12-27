@@ -1,28 +1,34 @@
-// Command server is the live page: the real gateway in front of three fake
-// providers that visitors can kill while they are answering.
+// Command server is the live page: the real gateway in front of three
+// providers that visitors can kill while they are answering. The providers are
+// simulated, and with GROQ_API_KEY and GEMINI_API_KEY set, also real.
 package main
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"log"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gbabhi125-svg/streamsplice/internal/chaos"
 	"github.com/gbabhi125-svg/streamsplice/internal/config"
 	"github.com/gbabhi125-svg/streamsplice/internal/gateway"
+	"github.com/gbabhi125-svg/streamsplice/internal/ratelimit"
 )
 
 //go:embed static
 var static embed.FS
 
 func main() {
-	h, err := handler(75 * time.Millisecond)
+	h, err := handler(75*time.Millisecond, realProviders())
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -35,7 +41,24 @@ func main() {
 	log.Fatal(srv.ListenAndServe())
 }
 
-func handler(delay time.Duration) (http.Handler, error) {
+// realProviders returns the models behind lines A, B and C, or nothing if a key
+// is missing. A and B belong to different companies, so that losing one of them
+// is a real outage.
+func realProviders() []chaos.Real {
+	groq, gemini := os.Getenv("GROQ_API_KEY"), os.Getenv("GEMINI_API_KEY")
+	if groq == "" || gemini == "" {
+		return nil
+	}
+	const groqURL = "https://api.groq.com/openai/v1"
+	const geminiURL = "https://generativelanguage.googleapis.com/v1beta/openai"
+	return []chaos.Real{
+		{Name: "GPT-OSS 120B", URL: groqURL, Model: "openai/gpt-oss-120b", Key: groq},
+		{Name: "Gemini Flash-Lite", URL: geminiURL, Model: "gemini-3.5-flash-lite", Key: gemini},
+		{Name: "GPT-OSS 20B", URL: groqURL, Model: "openai/gpt-oss-20b", Key: groq},
+	}
+}
+
+func handler(delay time.Duration, real []chaos.Real) (http.Handler, error) {
 	live := chaos.NewLive(delay)
 
 	// The gateway reaches the providers over a real connection, so killing one
@@ -47,32 +70,28 @@ func handler(delay time.Duration) (http.Handler, error) {
 	up := http.NewServeMux()
 	up.Handle("/live/", http.StripPrefix("/live", live))
 	up.Handle("/", chaos.Handler(delay))
+	for i, r := range real {
+		line := string(rune('a' + i))
+		up.Handle("/real/"+line+"/", live.Relay(line, r))
+	}
 	go (&http.Server{Handler: up, ReadHeaderTimeout: 10 * time.Second}).Serve(l)
 	base := "http://" + l.Addr().String()
 
-	cfg := &config.Config{
-		TrustProxy: os.Getenv("VERCEL") != "", // Vercel sets X-Forwarded-For itself
-		RateLimit:  config.RateLimit{PerMinute: 60, Burst: 20},
-		// Visitors share this server. With the usual threshold, one of them
-		// killing a provider would take it away from the others.
-		Breaker: config.Breaker{Failures: 1 << 30},
-		Providers: map[string]config.Provider{
+	gw, err := newGateway(config.RateLimit{PerMinute: 60, Burst: 20},
+		map[string]config.Provider{
 			"a":       {BaseURL: base + "/live/a"},
 			"b":       {BaseURL: base + "/live/b"},
 			"c":       {BaseURL: base + "/live/c"},
 			"cuts":    {BaseURL: base + "/cut/30"},
 			"healthy": {BaseURL: base + "/ok"},
 		},
-		Routes: map[string][]config.Target{
+		map[string][]config.Target{
 			"live": {{Provider: "a", Model: "live"}, {Provider: "b", Model: "live"}, {Provider: "c", Model: "live"}},
 			"cut":  {{Provider: "cuts", Model: "m"}, {Provider: "healthy", Model: "m"}},
-		},
-	}
-	cfg.ApplyDefaults()
-	if err := cfg.Validate(); err != nil {
+		})
+	if err != nil {
 		return nil, err
 	}
-	gw := gateway.New(cfg, slog.New(slog.NewJSONHandler(os.Stdout, nil))).Handler()
 
 	files, err := fs.Sub(static, "static")
 	if err != nil {
@@ -84,7 +103,81 @@ func handler(delay time.Duration) (http.Handler, error) {
 	mux.Handle("POST /direct/", http.StripPrefix("/direct", live))
 	mux.HandleFunc("POST /kill", kill(live))
 	mux.Handle("/", http.FileServerFS(files))
+
+	names := []string{}
+	for _, r := range real {
+		names = append(names, r.Name)
+	}
+	mux.HandleFunc("GET /models", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, names) })
+	if len(real) > 0 {
+		// Real answers use up a quota, so each visitor gets 5 and then 2 a minute.
+		realGW, err := newGateway(config.RateLimit{PerMinute: 2, Burst: 5},
+			map[string]config.Provider{
+				"a": {BaseURL: base + "/real/a"},
+				"b": {BaseURL: base + "/real/b"},
+				"c": {BaseURL: base + "/real/c"},
+			},
+			map[string][]config.Target{
+				"real": {{Provider: "a", Model: "real"}, {Provider: "b", Model: "real"}, {Provider: "c", Model: "real"}},
+			})
+		if err != nil {
+			return nil, err
+		}
+		mux.HandleFunc("POST /ask", ask(realGW))
+	}
 	return headers(mux), nil
+}
+
+func newGateway(limit config.RateLimit, providers map[string]config.Provider, routes map[string][]config.Target) (http.Handler, error) {
+	cfg := &config.Config{
+		TrustProxy: os.Getenv("VERCEL") != "", // Vercel sets X-Forwarded-For itself
+		RateLimit:  limit,
+		// Visitors share this server. With the usual threshold, one of them
+		// killing a provider would take it away from the others.
+		Breaker:   config.Breaker{Failures: 1 << 30},
+		Providers: providers,
+		Routes:    routes,
+	}
+	cfg.ApplyDefaults()
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return gateway.New(cfg, slog.New(slog.NewJSONHandler(os.Stdout, nil))).Handler(), nil
+}
+
+const (
+	maxQuestion = 300 // characters
+	perMinute   = 20  // real answers a minute, all visitors together
+)
+
+// ask lets a visitor put one question to the real models. The server writes the
+// rest of the request, so this cannot be used as a free general-purpose API.
+func ask(gw http.Handler) http.HandlerFunc {
+	all := ratelimit.New(perMinute, perMinute)
+	return func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ Run, Question string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&q) != nil ||
+			strings.TrimSpace(q.Question) == "" || utf8.RuneCountInString(q.Question) > maxQuestion {
+			http.Error(w, "send one question of up to 300 characters", http.StatusBadRequest)
+			return
+		}
+		if ok, _ := all.Allow(""); !ok {
+			http.Error(w, "too many questions right now", http.StatusTooManyRequests)
+			return
+		}
+		body, _ := json.Marshal(map[string]any{
+			"model": "real", "stream": true,
+			"messages": []map[string]string{{"role": "user", "content": strings.TrimSpace(q.Question)}},
+		})
+		in := r.Clone(r.Context())
+		in.URL.Path = "/v1/chat/completions"
+		in.Body = io.NopCloser(bytes.NewReader(body))
+		in.ContentLength = int64(len(body))
+		for _, line := range []string{"A", "B", "C"} {
+			in.Header.Set("X-Provider-Key-"+line, q.Run)
+		}
+		gw.ServeHTTP(w, in)
+	}
 }
 
 // kill answers {"landed": false} when another copy of the server is handling
@@ -96,10 +189,14 @@ func kill(live *chaos.Live) http.HandlerFunc {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(map[string]bool{"landed": live.Kill(k.Run, k.Provider)})
+		writeJSON(w, map[string]bool{"landed": live.Kill(k.Run, k.Provider)})
 	}
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(v)
 }
 
 func headers(next http.Handler) http.Handler {

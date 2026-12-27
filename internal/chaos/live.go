@@ -1,6 +1,7 @@
 package chaos
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -91,8 +92,9 @@ func (l *Live) join(id, provider string) (<-chan struct{}, bool) {
 	return r.provider(provider), true
 }
 
-func (l *Live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	provider, _, _ := strings.Cut(strings.Trim(r.URL.Path, "/"), "/")
+// open reads a request, registers it with its run and refuses it if the
+// provider is already dead. The returned channel closes when it is killed.
+func (l *Live) open(w http.ResponseWriter, r *http.Request, provider string) ([]message, <-chan struct{}, bool) {
 	id, alreadyDead, _ := strings.Cut(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), ".")
 	var req struct {
 		Messages []message `json:"messages"`
@@ -100,37 +102,52 @@ func (l *Live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req) != nil ||
 		len(req.Messages) == 0 || len(id) > 64 || len(provider) != 1 {
 		fail(w, http.StatusBadRequest, "invalid_request")
-		return
+		return nil, nil, false
 	}
 	var dead <-chan struct{}
 	if id != "" {
 		var ok bool
 		if dead, ok = l.join(id, provider); !ok {
 			fail(w, http.StatusServiceUnavailable, "too_busy")
-			return
+			return nil, nil, false
 		}
 	}
 	select {
 	case <-dead:
-		fail(w, http.StatusServiceUnavailable, "killed")
-		return
 	default:
-		if strings.Contains(alreadyDead, provider) {
-			fail(w, http.StatusServiceUnavailable, "killed")
-			return
+		if !strings.Contains(alreadyDead, provider) {
+			return req.Messages, dead, true
 		}
 	}
+	fail(w, http.StatusServiceUnavailable, "killed")
+	return nil, nil, false
+}
 
-	s := startStream(w, "live-"+provider, provider)
-	for _, t := range tokenize(rest(LiveAnswer, req.Messages)) {
-		select {
-		case <-dead:
-			panic(http.ErrAbortHandler) // drops the connection mid-answer
-		case <-r.Context().Done():
-			return
-		case <-time.After(l.delay):
-			s.send(map[string]string{"content": t}, nil)
-		}
+func (l *Live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	provider, _, _ := strings.Cut(strings.Trim(r.URL.Path, "/"), "/")
+	msgs, dead, ok := l.open(w, r, provider)
+	if !ok {
+		return
 	}
-	s.finish()
+	s := startStream(w, "live-"+provider, provider)
+	for _, t := range tokenize(rest(LiveAnswer, msgs)) {
+		if !wait(r.Context(), dead, l.delay) {
+			return
+		}
+		s.send(map[string]string{"content": t}, nil)
+	}
+	s.finish("stop")
+}
+
+// wait sleeps for d. It drops the connection if the provider is killed, and
+// returns false if the caller has gone.
+func wait(ctx context.Context, dead <-chan struct{}, d time.Duration) bool {
+	select {
+	case <-dead:
+		panic(http.ErrAbortHandler)
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
 }

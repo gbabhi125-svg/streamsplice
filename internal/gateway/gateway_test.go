@@ -198,6 +198,27 @@ func TestSurvivesTwoBreaksInOneAnswer(t *testing.T) {
 	}
 }
 
+func TestJoinSpendsTheCallersTokenLimitOnce(t *testing.T) {
+	for _, c := range []struct{ limit, sent, want int }{
+		{500, 400, 400}, // 400 bytes is about 100 tokens
+		{100, 4000, 32}, // always leave room to finish
+		{10, 4000, 10},  // but never more than the caller allowed
+	} {
+		r, err := parseRequest([]byte(fmt.Sprintf(`{"model":"m","messages":[{}],"max_tokens":%d}`, c.limit)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := r.bodyFor("x", strings.Repeat("x", c.sent))
+		var got struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		json.Unmarshal(b, &got)
+		if got.MaxTokens != c.want {
+			t.Errorf("limit %d after %d bytes: got %d, want %d", c.limit, c.sent, got.MaxTokens, c.want)
+		}
+	}
+}
+
 func TestIncompleteAnswerIsNeverMarkedDone(t *testing.T) {
 	t.Run("no target left", func(t *testing.T) {
 		r := setup(t, nil, "cut/5").post(ask("hi"))

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,18 +41,18 @@ func text(raw string) string {
 	return out.String()
 }
 
-const ask = `{"model":"live","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+const chat = `{"model":"live","stream":true,"messages":[{"role":"user","content":"hi"}]}`
 
 // A visitor kills A while it writes and B while it stands by, so C finishes.
 func TestVisitorKillsTwoProviders(t *testing.T) {
-	h, err := handler(5 * time.Millisecond)
+	h, err := handler(5*time.Millisecond, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	resp := post(t, srv.URL+"/v1/chat/completions", ask,
+	resp := post(t, srv.URL+"/v1/chat/completions", chat,
 		"X-Provider-Key-A", "run1", "X-Provider-Key-B", "run1", "X-Provider-Key-C", "run1")
 	start := make([]byte, 2000)
 	n, err := io.ReadAtLeast(resp.Body, start, 1000)
@@ -83,15 +84,97 @@ func TestVisitorKillsTwoProviders(t *testing.T) {
 }
 
 func TestEveryProviderDeadBeforeTheStart(t *testing.T) {
-	h, err := handler(0)
+	h, err := handler(0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(h)
 	defer srv.Close()
-	resp := post(t, srv.URL+"/v1/chat/completions", ask,
+	resp := post(t, srv.URL+"/v1/chat/completions", chat,
 		"X-Provider-Key-A", "r.abc", "X-Provider-Key-B", "r.abc", "X-Provider-Key-C", "r.abc")
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("status = %d", resp.StatusCode)
+	}
+}
+
+// The relay talks to something that behaves like Groq: reasoning first, large
+// chunks, extra fields. A is cut half way and B, which is out of quota, is
+// skipped.
+func TestRealModels(t *testing.T) {
+	var asked []string
+	var mu sync.Mutex
+	api := func(status int, words string) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			asked = append(asked, r.Header.Get("Authorization")+" "+string(b))
+			mu.Unlock()
+			if status != 200 {
+				w.WriteHeader(status)
+				io.WriteString(w, `{"error":{"message":"org_secret is over its limit"}}`)
+				return
+			}
+			io.WriteString(w, `data: {"id":"x","choices":[{"delta":{"role":"assistant","reasoning":"hmm"}}]}`+"\n\n")
+			c, _ := json.Marshal(words)
+			io.WriteString(w, `data: {"id":"x","choices":[{"delta":{"content":`+string(c)+`}}]}`+"\n\n")
+			io.WriteString(w, `data: {"id":"x","choices":[{"delta":{},"finish_reason":"stop"}],"x_groq":{"id":"req_secret"}}`+"\n\ndata: [DONE]\n\n")
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	first := "The window tells the sender how much room is left in the buffer, " + strings.Repeat("and it waits ", 40)
+	h, err := handler(0, []chaos.Real{
+		{Name: "One", URL: api(200, first), Model: "m1", Key: "k1"},
+		{Name: "Two", URL: api(429, ""), Model: "m2", Key: "k2"},
+		{Name: "Three", URL: api(200, "then the reader catches up."), Model: "m3", Key: "k3"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	resp := post(t, srv.URL+"/ask", `{"run":"r1","question":"How does it work?"}`)
+	start := make([]byte, 4000)
+	n, err := io.ReadAtLeast(resp.Body, start, 1200)
+	if err != nil {
+		t.Fatalf("status %d: %v", resp.StatusCode, err)
+	}
+	post(t, srv.URL+"/kill", `{"run":"r1","provider":"a"}`)
+	rest, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := string(start[:n]) + string(rest)
+	got := text(raw)
+	if !strings.HasPrefix(got, "The window tells") || !strings.HasSuffix(got, " then the reader catches up.") || !strings.Contains(raw, "[DONE]") {
+		t.Fatalf("got %q", got)
+	}
+	if strings.Contains(raw, "secret") || strings.Contains(raw, "hmm") {
+		t.Fatal("something private reached the visitor")
+	}
+	if len(asked) != 3 || !strings.HasPrefix(asked[0], "Bearer k1 ") || !strings.HasPrefix(asked[2], "Bearer k3 ") {
+		t.Fatalf("providers saw %q", asked)
+	}
+}
+
+func TestQuestionsAreLimited(t *testing.T) {
+	h, err := handler(0, []chaos.Real{{URL: "http://127.0.0.1:1"}, {URL: "http://127.0.0.1:1"}, {URL: "http://127.0.0.1:1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	for _, body := range []string{`{}`, `{"question":"  "}`, `{"question":"` + strings.Repeat("x", 301) + `"}`, `nope`} {
+		if resp := post(t, srv.URL+"/ask", body); resp.StatusCode != 400 {
+			t.Errorf("%.40s: status = %d", body, resp.StatusCode)
+		}
+	}
+	last := 0
+	for range 6 {
+		last = post(t, srv.URL+"/ask", `{"question":"hi"}`).StatusCode
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatalf("sixth question in a row: status = %d", last)
 	}
 }

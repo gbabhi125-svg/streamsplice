@@ -5,10 +5,19 @@ import (
 	"errors"
 )
 
-// continuePrompt asks the next model to pick up a half-finished answer.
+// continuePrompt asks the next model to pick up a half-finished answer. The
+// repeated words show exactly where the two texts meet, including whether a
+// space belongs there. The gateway removes them again.
 const continuePrompt = "Your previous reply was cut off by a network error. " +
-	"Continue it from the exact character where it stopped. Output only the remaining text. " +
-	"Do not repeat or summarise what is already written, and do not mention the interruption."
+	"Start by repeating its last five words exactly as written, then carry straight on to the end. " +
+	"Do not repeat or summarise anything else, and do not mention the interruption."
+
+// bytesPerToken is a rough average for English, used to work out how much of
+// the caller's token limit is already spent. minBudget leaves room to finish.
+const (
+	bytesPerToken = 4
+	minBudget     = 32
+)
 
 // chatRequest keeps every field the caller sent and only decodes the few the
 // gateway needs, so new API parameters pass through untouched.
@@ -72,6 +81,12 @@ func (r *chatRequest) bodyFor(model, sent string) ([]byte, error) {
 			map[string]string{"role": "assistant", "content": sent},
 			map[string]string{"role": "user", "content": continuePrompt},
 		)
+		for _, k := range []string{"max_tokens", "max_completion_tokens"} {
+			var limit int
+			if json.Unmarshal(r.fields[k], &limit) == nil && limit > 0 {
+				out[k] = max(min(limit, minBudget), limit-len(sent)/bytesPerToken)
+			}
+		}
 	}
 	return json.Marshal(out)
 }
