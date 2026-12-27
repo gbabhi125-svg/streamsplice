@@ -134,6 +134,15 @@ func TestRealModels(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
+	page, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer page.Body.Close()
+	if b, _ := io.ReadAll(page.Body); !strings.Contains(string(b), `data-models="One|Two|Three"`) {
+		t.Fatal("the page does not know the model names")
+	}
+
 	resp := post(t, srv.URL+"/ask", `{"run":"r1","question":"How does it work?"}`)
 	start := make([]byte, 4000)
 	n, err := io.ReadAtLeast(resp.Body, start, 1200)

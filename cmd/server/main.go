@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"embed"
 	"encoding/json"
+	"html"
 	"io"
 	"io/fs"
 	"log"
@@ -103,17 +104,17 @@ func handler(delay time.Duration, real []chaos.Real) (http.Handler, error) {
 	mux.Handle("GET /healthz", gw)
 	mux.HandleFunc("POST /kill", kill(live))
 	mux.Handle("/", cached(http.FileServerFS(files)))
+	page, err := pageFor(files, real)
+	if err != nil {
+		return nil, err
+	}
+	mux.Handle("GET /{$}", cached(page))
 	run, err := stress(base + "/fast")
 	if err != nil {
 		return nil, err
 	}
 	mux.HandleFunc("POST /stress", run)
 
-	names := []string{}
-	for _, r := range real {
-		names = append(names, r.Name)
-	}
-	mux.HandleFunc("GET /models", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, names) })
 	if len(real) > 0 {
 		// Real answers use up a quota, so each visitor gets 5 and then 2 a minute.
 		realGW, err := newGateway(config.RateLimit{PerMinute: 2, Burst: 5},
@@ -131,6 +132,25 @@ func handler(delay time.Duration, real []chaos.Real) (http.Handler, error) {
 		mux.HandleFunc("POST /ask", ask(realGW))
 	}
 	return headers(mux), nil
+}
+
+// pageFor writes the names of the real models into the page. If the page had to
+// ask for them, its layout would jump when the answer came.
+func pageFor(files fs.FS, real []chaos.Real) (http.HandlerFunc, error) {
+	page, err := fs.ReadFile(files, "index.html")
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(real))
+	for i, r := range real {
+		names[i] = r.Name
+	}
+	page = bytes.Replace(page, []byte(`data-models=""`),
+		[]byte(`data-models="`+html.EscapeString(strings.Join(names, "|"))+`"`), 1)
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(page)
+	}, nil
 }
 
 func newGateway(limit config.RateLimit, providers map[string]config.Provider, routes map[string][]config.Target) (http.Handler, error) {

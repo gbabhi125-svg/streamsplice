@@ -12,7 +12,8 @@ const NOTES = {
 };
 const READY = "Gateway ready";
 
-let models = [];
+// The server fills these in when it has keys for real models.
+const models = document.documentElement.dataset.models.split("|").filter(Boolean);
 let real = false;
 const dead = new Set();
 let run = null; // the answer in progress: { id, speaker }
@@ -467,15 +468,12 @@ function setMode(mode) {
 }
 
 $("mode").addEventListener("change", (e) => setMode(e.target.value));
-setMode("sim");
-new ResizeObserver(placeLight).observe($("rig"));
-document.fonts?.ready.then(placeLight);
-
-fetch("models").then((r) => r.json()).then((names) => {
-  if (names.length !== PROVIDERS.length) return;
-  models = names;
+if (models.length === PROVIDERS.length) {
   $("mode").hidden = false;
-  if (run) return;
   document.querySelector("[value=real]").checked = true;
   setMode("real");
-}).catch(() => {}); // the simulated providers still work
+} else {
+  setMode("sim");
+}
+new ResizeObserver(placeLight).observe($("rig"));
+document.fonts?.ready.then(placeLight);
