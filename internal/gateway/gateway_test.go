@@ -396,6 +396,121 @@ func TestKeys(t *testing.T) {
 	}
 }
 
+func (e *env) get(path string, header ...string) (int, string) {
+	e.t.Helper()
+	req, _ := http.NewRequest("GET", e.url+path, nil)
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func TestTraceShowsEveryAttempt(t *testing.T) {
+	e := setup(t, nil, "down", "cut/12", "ok")
+	if r := e.post(ask("hi")); strings.Contains(r.raw, ": trace") {
+		t.Fatal("trace was sent without being asked for")
+	}
+	r := e.post(ask("hi"), "X-Gateway-Trace", "1")
+	r.mustBeWhole(t, "hi")
+	_, after, _ := strings.Cut(r.raw, ": trace ")
+	var tr struct {
+		Outcome  string
+		Attempts []attempt
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(after)), &tr); err != nil {
+		t.Fatalf("%v in %q", err, after)
+	}
+	if len(tr.Attempts) != 3 || tr.Outcome != "ok_after_splice" {
+		t.Fatalf("%+v", tr)
+	}
+	sent := 0
+	for i, want := range []string{"http_503", "stream_cut", "ok"} {
+		if a := tr.Attempts[i]; a.Result != want || a.End < a.Start {
+			t.Errorf("attempt %d: %+v, want result %s", i, a, want)
+		}
+		sent += tr.Attempts[i].Bytes
+	}
+	if sent != len(chaos.Answer("hi")) {
+		t.Errorf("attempts add up to %d bytes, want %d", sent, len(chaos.Answer("hi")))
+	}
+}
+
+func TestAdminKey(t *testing.T) {
+	e := setup(t, nil, "ok")
+	e.post(ask("hi"))
+	if code, body := e.get("/metrics"); code != 200 || !strings.Contains(body, `gateway_first_token_seconds_count{route="m"} 1`) {
+		t.Fatalf("open metrics: %d\n%s", code, body)
+	}
+	t.Setenv("TEST_ADMIN", "root")
+	e = setup(t, func(c *config.Config) { c.AdminKeyEnv = "TEST_ADMIN" }, "ok")
+	if code, _ := e.get("/metrics"); code != 401 {
+		t.Fatalf("without the key: %d", code)
+	}
+	if _, body := e.get("/healthz"); strings.Contains(body, "circuits") {
+		t.Fatal("health details leaked")
+	}
+	if code, _ := e.get("/metrics", "Authorization", "Bearer root"); code != 200 {
+		t.Fatalf("with the key: %d", code)
+	}
+	e = setup(t, func(c *config.Config) { c.AdminKeyEnv = "TEST_NOT_SET" }, "ok")
+	if code, _ := e.get("/metrics", "Authorization", "Bearer "); code != 401 {
+		t.Fatalf("a key that was never set must lock, got %d", code)
+	}
+}
+
+func TestReadiness(t *testing.T) {
+	e := setup(t, nil, "limited")
+	if code, _ := e.get("/readyz"); code != 200 {
+		t.Fatalf("fresh gateway: %d", code)
+	}
+	e.post(ask("hi")) // opens the only circuit
+	if code, _ := e.get("/readyz"); code != 503 {
+		t.Fatalf("no target left: %d", code)
+	}
+	e = setup(t, nil, "ok")
+	e.gw.Drain()
+	if code, _ := e.get("/readyz"); code != 503 {
+		t.Fatalf("draining: %d", code)
+	}
+}
+
+func TestReloadKeepsOpenCircuits(t *testing.T) {
+	e := setup(t, nil, "limited", "ok")
+	e.post(ask("hi"))
+	next := New(e.gw.cfg, e.gw.log)
+	next.KeepStateFrom(e.gw)
+	if s, _ := next.breakers["limited/x"].State(); s != breaker.Open {
+		t.Fatal("the new gateway forgot that a provider is down")
+	}
+	if next.metrics != e.gw.metrics {
+		t.Fatal("counters were reset")
+	}
+}
+
+func TestShedsLoadWhenFull(t *testing.T) {
+	e := setup(t, func(c *config.Config) { c.MaxInFlight = 1 }, "hang")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "POST", e.url+"/v1/chat/completions", strings.NewReader(ask("hi")))
+	go http.DefaultClient.Do(req)
+	deadline := time.Now().Add(3 * time.Second)
+	for len(e.gw.slots) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the first request never started")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if r := e.post(ask("hi")); r.status != 503 || r.header.Get("Retry-After") != "1" {
+		t.Fatalf("status=%d", r.status)
+	}
+}
+
 func TestRateLimit(t *testing.T) {
 	e := setup(t, func(c *config.Config) { c.RateLimit = config.RateLimit{PerMinute: 1, Burst: 2} }, "ok")
 	e.post(ask("hi"))

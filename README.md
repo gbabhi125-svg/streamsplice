@@ -4,11 +4,13 @@ An OpenAI-compatible gateway in Go that finishes an answer when the model provid
 
 Simple failover happens before the first token: the request fails, so you send it somewhere else. The harder case is a stream that breaks after 200 words. The reader already has half an answer, and a retry would start again from the top. StreamSplice hands the half-finished text to the next provider, asks it to carry on, removes any words it repeats, and keeps the same stream open.
 
-**Live: https://streamsplice.vercel.app** Start an answer, kill the provider while it writes, and watch the next one finish it.
+**Live: https://streamsplice.vercel.app** Ask real models a question, kill the one that is writing, and watch the next one finish its sentence.
+
+[![The live page: one model was killed and the next one is finishing its sentence](cmd/server/static/share.png)](https://streamsplice.vercel.app)
 
 ## See it break and recover
 
-No API keys needed. Works on Windows, macOS and Linux with Go 1.24 or newer.
+No API keys needed. Works on Windows, macOS and Linux with Go 1.26 or newer.
 
 ```
 go run ./cmd/demo
@@ -38,7 +40,7 @@ The other 3 broke at a point where the text really did repeat itself ("the packe
 | p50 | 0.23 ms | 0.48 ms | 0.25 ms |
 | p99 | 0.68 ms | 1.34 ms | 0.66 ms |
 
-These numbers test the gateway, not the models. The fake provider knows the exact text it was going to say. A real second model will finish the thought in its own words.
+These numbers test the gateway, not the models. The fake provider knows the exact text it was going to say. A real second model finishes the thought in its own words, and a small one can make a clumsy join.
 
 ## Use it with real providers
 
@@ -47,7 +49,7 @@ Copy `config.example.json` to `config.json`, then set your keys.
 PowerShell:
 
 ```powershell
-$env:GROQ_API_KEY="..."; $env:GEMINI_API_KEY="..."; $env:GATEWAY_KEYS="pick-a-long-random-string"
+$env:GROQ_API_KEY="..."; $env:GEMINI_API_KEY="..."; $env:GATEWAY_KEYS="pick-a-long-random-string"; $env:ADMIN_KEY="another-one"
 go run ./cmd/gateway
 ```
 
@@ -83,6 +85,14 @@ caller -> key check -> rate limit -> route -> circuit breaker -> provider A
 
 A caller's own mistakes, a caller's bad key and a caller hanging up do not count against a provider.
 
+## Running it
+
+- **Reload:** send `SIGHUP` after editing the config, for example to swap a retired model. Running answers finish on the old config, open circuits are remembered, and a broken file is refused.
+- **Shutdown:** on `SIGTERM`, `/readyz` fails first so that load balancers look elsewhere. Running answers then get 25 seconds to finish.
+- **Overload:** past `max_in_flight`, new requests get a 503 with `Retry-After` straight away.
+- **Traces:** add the header `X-Gateway-Trace: 1` to a streaming request, and the stream ends with a comment that lists every attempt, its timing and how it ended. The same list is in the JSON log line for every request. Prompts, answers and keys are never logged.
+- **Metrics:** requests, attempts and joins by result, time to first token, and `gateway_takeover_seconds`, the silence between a cut and the next model's first token.
+
 ## Limits
 
 - Tool calls, JSON output and `n > 1` are not joined, because half a JSON object continued by another model is not safe to trust. They end with an error event.
@@ -96,10 +106,11 @@ A caller's own mistakes, a caller's bad key and a caller hanging up do not count
 |---|---|
 | `POST /v1/chat/completions` | streaming and non-streaming |
 | `GET /v1/models` | the route names |
-| `GET /healthz` | state of each circuit |
-| `GET /metrics` | Prometheus format |
+| `GET /readyz` | 200 when it can take requests, 503 while draining or when every circuit is open |
+| `GET /healthz` | 200 while the process runs, with the state of each circuit for the admin key |
+| `GET /metrics` | Prometheus format, needs the admin key |
 
-`/healthz` and `/metrics` need no key. Keep them private if you put this on the internet.
+The admin key comes from the variable named in `admin_key_env`. If that setting is left out, `/metrics` and the circuit details are open to anyone.
 
 ## Tests
 
@@ -107,4 +118,4 @@ A caller's own mistakes, a caller's bad key and a caller hanging up do not count
 go test ./...
 ```
 
-The tests cover each failure above, the join at every possible token size, and 400 broken streams at once. CI runs them with the race detector.
+The tests cover each failure above, the join at every possible token size, and 400 broken streams at once. One test runs the real program and checks that a reload and a shutdown let a running answer finish. CI runs them with the race detector, scans for known vulnerabilities, and breaks a provider inside the Docker containers.

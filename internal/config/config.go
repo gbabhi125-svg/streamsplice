@@ -19,6 +19,14 @@ type Config struct {
 	// list of keys that callers must present. Empty means the gateway is open.
 	GatewayKeysEnv string `json:"gateway_keys_env"`
 
+	// AdminKeyEnv names an environment variable holding the key for /metrics
+	// and for the details in /healthz. Empty means both are open.
+	AdminKeyEnv string `json:"admin_key_env"`
+
+	// MaxInFlight is how many requests may run at once. More are refused with a
+	// 503, which is kinder to callers than slowing everyone down.
+	MaxInFlight int `json:"max_in_flight"`
+
 	// TrustProxy makes the gateway read the caller's address from
 	// X-Forwarded-For. Only turn it on behind a proxy that sets that header.
 	TrustProxy bool `json:"trust_proxy"`
@@ -97,6 +105,9 @@ func (c *Config) ApplyDefaults() {
 	if c.Listen == "" {
 		c.Listen = "127.0.0.1:8080"
 	}
+	if c.MaxInFlight == 0 {
+		c.MaxInFlight = 512
+	}
 	if c.RateLimit.PerMinute == 0 {
 		c.RateLimit.PerMinute = 60
 	}
@@ -120,8 +131,8 @@ func (c *Config) ApplyDefaults() {
 
 func (c *Config) Validate() error {
 	var errs []error
-	if c.RateLimit.PerMinute < 0 || c.RateLimit.Burst < 0 || c.Breaker.Failures < 0 {
-		errs = append(errs, errors.New("rate_limit and breaker values must be positive"))
+	if c.MaxInFlight < 0 || c.RateLimit.PerMinute < 0 || c.RateLimit.Burst < 0 || c.Breaker.Failures < 0 {
+		errs = append(errs, errors.New("max_in_flight, rate_limit and breaker values must be positive"))
 	}
 	for name, p := range c.Providers {
 		u, err := url.Parse(p.BaseURL)

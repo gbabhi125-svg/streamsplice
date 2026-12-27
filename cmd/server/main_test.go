@@ -178,3 +178,36 @@ func TestQuestionsAreLimited(t *testing.T) {
 		t.Fatalf("sixth question in a row: status = %d", last)
 	}
 }
+
+func TestStress(t *testing.T) {
+	h, err := handler(0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	dec := json.NewDecoder(post(t, srv.URL+"/stress", "").Body)
+	n, joined := 0, 0
+	for {
+		var res struct {
+			answerResult
+			MS *int64 `json:"ms"`
+		}
+		if err := dec.Decode(&res); err != nil {
+			t.Fatalf("after %d answers: %v", n, err)
+		}
+		if res.MS != nil {
+			break
+		}
+		n++
+		if !res.Whole {
+			t.Error("an answer did not reach the end")
+		}
+		if len(res.Parts) > 1 {
+			joined++
+		}
+	}
+	if n != stressAnswers || joined < stressAnswers/4 {
+		t.Fatalf("%d answers, %d joined", n, joined)
+	}
+}

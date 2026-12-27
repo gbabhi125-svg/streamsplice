@@ -3,105 +3,134 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>StreamSplice: kill the AI provider while it is answering</title>
-<meta name="description" content="A gateway in Go that passes a half-finished AI answer to the next provider, inside the same stream. Try to break it.">
+<title>StreamSplice: kill the AI mid-sentence, the sentence finishes</title>
+<meta name="description" content="A gateway in Go that passes a half-finished AI answer to the next model, inside the same stream. Try to break it.">
+<meta name="theme-color" content="#07343d">
 <meta property="og:title" content="StreamSplice">
-<meta property="og:description" content="Kill the AI provider while it is answering. The answer carries on.">
+<meta property="og:description" content="Kill the AI mid-sentence. The sentence finishes.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://streamsplice.vercel.app">
+<meta property="og:image" content="https://streamsplice.vercel.app/share.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="preload" href="fonts/barlow-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script src="scene.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
 <header class="top">
   <span class="name">StreamSplice</span>
-  <a href="https://github.com/gbabhi125-svg/streamsplice">Code on GitHub</a>
+  <a href="https://github.com/gbabhi125-svg/streamsplice">Source on GitHub</a>
 </header>
 
 <main>
-  <h1>Kill the AI provider while it is answering</h1>
-  <p class="lead">StreamSplice is a gateway written in Go. When a provider dies half way through an answer, the next one finishes it, in the same stream. Start an answer, then cut the line.</p>
+  <section class="hero">
+    <div class="pitch">
+      <h1>Kill the AI <span class="keep">mid-sentence.</span> The sentence finishes.</h1>
+      <p class="lead">StreamSplice is a gateway written in Go. When a model dies half way through an answer, the next one picks up the same sentence, in the same stream.</p>
 
-  <form id="mode" hidden>
-    <fieldset>
-      <legend>Who should answer?</legend>
-      <label><input type="radio" name="mode" value="sim" checked> Simulated providers</label>
-      <label><input type="radio" name="mode" value="real"> Real AI models</label>
-    </fieldset>
-    <div id="ask" hidden>
-      <label for="question">Your question</label>
-      <textarea id="question" rows="2" maxlength="300">Why does the sky turn red at sunset?</textarea>
-    </div>
-  </form>
-
-  <section class="bench" aria-label="Live test">
-    <div class="lines">
-      <div class="trio">
-      <div class="line" data-p="a">
-        <span class="who">Provider A<span class="model"></span></span>
-        <span class="cable" aria-hidden="true"><i></i><i></i></span>
-        <span class="state">Ready</span>
-        <button type="button" class="kill">Kill A</button>
-      </div>
-      <div class="line" data-p="b">
-        <span class="who">Provider B<span class="model"></span></span>
-        <span class="cable" aria-hidden="true"><i></i><i></i></span>
-        <span class="state">Ready</span>
-        <button type="button" class="kill">Kill B</button>
-      </div>
-      <div class="line" data-p="c">
-        <span class="who">Provider C<span class="model"></span></span>
-        <span class="cable" aria-hidden="true"><i></i><i></i></span>
-        <span class="state">Ready</span>
-        <button type="button" class="kill">Kill C</button>
-      </div>
-      </div>
-      <button type="button" id="start">Start the answer</button>
-      <p id="status" role="status">You can also kill a provider before you start.</p>
+      <form id="form">
+        <fieldset id="mode" hidden>
+          <legend>Who answers</legend>
+          <label><input type="radio" name="mode" value="real"><span>Real models</span></label>
+          <label><input type="radio" name="mode" value="sim" checked><span>Simulated</span></label>
+        </fieldset>
+        <div id="ask" hidden>
+          <label for="question">Your question</label>
+          <textarea id="question" rows="2" maxlength="300">Why does the sky turn red at sunset?</textarea>
+        </div>
+        <button id="start">Start the answer</button>
+        <p id="note"></p>
+      </form>
     </div>
 
-    <div class="sheets">
-      <article class="sheet">
-        <h2>Through the gateway</h2>
-        <p class="answer" id="gateway"></p>
-        <p class="result" id="gateway-result">Each provider writes in its own colour, so you can see where they were joined.</p>
-      </article>
-      <article class="sheet direct">
-        <h2 id="direct-title">Straight to provider A</h2>
-        <p class="answer" id="direct"></p>
-        <p class="result" id="direct-result">The same answer with nothing in between.</p>
+    <div class="rig" id="rig">
+      <div class="ports">
+        <div class="port" data-p="a"><b>A</b><span class="model">Provider A</span><span class="state"></span><button type="button" class="kill"></button></div>
+        <div class="port" data-p="b"><b>B</b><span class="model">Provider B</span><span class="state"></span><button type="button" class="kill"></button></div>
+        <div class="port" data-p="c"><b>C</b><span class="model">Provider C</span><span class="state"></span><button type="button" class="kill"></button></div>
+      </div>
+      <div class="light">
+        <canvas id="scene" aria-hidden="true"></canvas>
+        <p id="status" role="status">Gateway ready</p>
+      </div>
+      <article class="sheet" id="sheet">
+        <p id="answer" aria-label="Answer"><span class="empty">The answer lands here. Start it, then kill whichever model is writing.</span></p>
+        <footer>
+          <p id="result"></p>
+          <button type="button" id="bare" hidden aria-pressed="false">Show it without the gateway</button>
+        </footer>
       </article>
     </div>
   </section>
 
-  <p class="note" id="note">The three providers are simulated, so breaking them costs nothing. The gateway is the code in the repository, and killing a provider drops a real connection.</p>
+  <section id="timeline" hidden>
+    <h2>What just happened</h2>
+    <p id="gap"></p>
+    <ol id="bars"></ol>
+  </section>
 
-  <section class="more">
+  <section class="stress">
     <div>
-      <h2>Call it from a terminal</h2>
-      <p>It speaks the OpenAI chat API. The route <code>cut</code> loses its provider after 30 words. Look for the line that starts with <code>: spliced</code>.</p>
-      <pre id="curl"></pre>
-      <button type="button" id="copy">Copy command</button>
+      <h2>Now break 200 at once</h2>
+      <p>This sends 200 new answers through the gateway while the first two providers fail at random. Each strip is one answer, coloured by who wrote it.</p>
+      <button type="button" id="stress">Break 200 answers</button>
+      <dl id="tally" hidden>
+        <div><dt>Finished</dt><dd id="t-whole"></dd></div>
+        <div><dt>Would have without the gateway</dt><dd id="t-alone"></dd></div>
+        <div><dt>Identical to the unbroken text</dt><dd id="t-exact"></dd></div>
+        <div><dt>Time for all of them</dt><dd id="t-ms"></dd></div>
+      </dl>
+      <p id="stress-note">Simulated providers, so the right text is known and every byte can be checked.</p>
     </div>
-    <div>
-      <h2>How it did in testing</h2>
-      <table>
-        <tr><th scope="row">Answers started on providers that mostly break</th><td>5,000</td></tr>
-        <tr><th scope="row">Finished without the gateway</th><td>771</td></tr>
-        <tr><th scope="row">Finished through the gateway</th><td>5,000</td></tr>
-        <tr><th scope="row">Matched the unbroken text exactly</th><td>4,997</td></tr>
-        <tr><th scope="row">Added wait for the first word, typical</th><td>0.25 ms</td></tr>
-      </table>
-      <p>Measured against simulated providers on a 2-core machine. The three that differ lost a phrase that really was repeated in the text.</p>
+    <div id="strips" role="img" aria-label="200 answers, not started"></div>
+  </section>
+
+  <section class="how">
+    <h2>How a sentence survives</h2>
+    <ol>
+      <li><h3>Nothing is sent too early</h3><p>Until the first word arrives, a failed model can be swapped with no trace. Timeouts, 5xx errors, rate limits and retired models all count as failures.</p></li>
+      <li><h3>The half answer moves on</h3><p>If the connection drops later, everything you have already read goes to the next model as its own unfinished reply, with a request to repeat the last five words and carry on.</p></li>
+      <li><h3>The overlap is removed</h3><p>The gateway holds the new text back until it has matched those words against what was sent. That shows exactly where the two halves meet, even inside a word.</p></li>
+      <li><h3>Half an answer never passes as whole</h3><p>If no model is left, the stream ends with an error and no end marker, so your code can tell.</p></li>
+    </ol>
+  </section>
+
+  <section class="use">
+    <h2>Change one line to use it</h2>
+    <p>It speaks the OpenAI chat API. Point your client at the gateway and keep the rest of your code.</p>
+    <div class="tabs" role="tablist" aria-label="Language">
+      <button type="button" role="tab" id="tab-py" aria-controls="code" aria-selected="true">Python</button>
+      <button type="button" role="tab" id="tab-js" aria-controls="code" aria-selected="false" tabindex="-1">JavaScript</button>
+      <button type="button" role="tab" id="tab-sh" aria-controls="code" aria-selected="false" tabindex="-1">Terminal</button>
     </div>
-    <div>
-      <h2>What it will not do</h2>
-      <p>It does not join tool calls or JSON output. Half a JSON object finished by another model is not safe to trust, so the caller gets an error instead.</p>
-      <p>A real second model finishes the thought in its own words. It does not know what the first one was going to say.</p>
-    </div>
+    <div class="code" id="code" role="tabpanel" tabindex="0" aria-labelledby="tab-py"><pre id="snippet"></pre></div>
+    <button type="button" id="copy">Copy</button>
+    <p>These run against this page. The route <code>cut</code> loses its provider after 30 words, and you will not notice.</p>
+  </section>
+
+  <section class="built">
+    <h2>Built to stay up</h2>
+    <table>
+      <tr><th scope="row">Circuit breakers</th><td>Three failures in a row close a provider for 20 seconds. A 429 closes it for as long as it asks.</td></tr>
+      <tr><th scope="row">Rate limits and load shedding</th><td>A token bucket for each caller, and a cap on how many answers run at once.</td></tr>
+      <tr><th scope="row">Reload without downtime</th><td>Swap a retired model while answers are running. A broken config file is refused.</td></tr>
+      <tr><th scope="row">Clean shutdown</th><td>It leaves the load balancer first, then finishes the answers it has started.</td></tr>
+      <tr><th scope="row">Metrics and traces</th><td>Prometheus counters, time to first token, takeover time, and a trace of every attempt.</td></tr>
+      <tr><th scope="row">Keys stay put</th><td>Provider keys live on the server. Prompts, answers and keys are never logged.</td></tr>
+      <tr><th scope="row">Overhead</th><td>0.25 ms added to a typical first word, measured on a 2-core machine.</td></tr>
+      <tr><th scope="row">Footprint</th><td>One Go binary with no dependencies.</td></tr>
+    </table>
+  </section>
+
+  <section class="limits">
+    <h2>Where it stops</h2>
+    <p>Tool calls and JSON output are not joined. Half a JSON object finished by another model is not safe to trust, so the caller gets an error instead.</p>
+    <p>A second model finishes the thought in its own words. It never knew what the first one was going to say, and a small model can make a clumsy join.</p>
   </section>
 </main>
 
-<footer>Built by <a href="https://gbabhilash-portfolio.vercel.app">G B Abhilash</a></footer>
+<footer class="end">Built by <a href="https://gbabhilash-portfolio.vercel.app">G B Abhilash</a></footer>
 </body>
 </html>

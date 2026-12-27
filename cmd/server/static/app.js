@@ -1,40 +1,68 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const lines = Object.fromEntries(
-  [...document.querySelectorAll(".line")].map((el) => [el.dataset.p, el]),
-);
-const PROVIDERS = Object.keys(lines);
-const PROMPT = "How do you keep going when I kill a provider?";
+const PROVIDERS = ["a", "b", "c"];
+const ports = Object.fromEntries([...document.querySelectorAll(".port")].map((el) => [el.dataset.p, el]));
+const narrow = matchMedia("(max-width: 63.99rem)");
+const still = matchMedia("(prefers-reduced-motion: reduce)");
 
+const NOTES = {
+  sim: "These providers are simulated, so breaking them costs nothing. The gateway is the real one, and a kill drops a real connection.",
+  real: "Groq and Google models, slowed to reading speed so that you have time to act. A kill drops the real connection.",
+};
+const READY = "Gateway ready";
+
+let models = [];
+let real = false;
 const dead = new Set();
-let run = null; // the answer in progress
-let models = []; // names of the real models, if the server has any
-let real = false; // whether the next answer comes from them
+let run = null; // the answer in progress: { id, speaker }
 
-function setLine(p, cls, text) {
-  lines[p].className = "line " + cls;
-  lines[p].querySelector(".state").textContent = text;
+// ---- light
+
+const scene = window.createScene($("scene"));
+
+function placeLight() {
+  if (!scene) return;
+  const box = $("scene").getBoundingClientRect();
+  const label = $("status").getBoundingClientRect();
+  const tops = PROVIDERS.map((p) => {
+    const r = ports[p].getBoundingClientRect();
+    return r.left + r.width / 2 - box.left;
+  });
+  const half = Math.min(box.width * 0.4, 175);
+  scene.place(tops, [box.width / 2, label.top + label.height / 2 - box.top, half, 29]);
 }
 
-function drawLines() {
+// ---- drawing
+
+function setState(p, text) {
+  ports[p].querySelector(".state").textContent = text;
+}
+
+function drawPorts() {
   for (const p of PROVIDERS) {
-    const button = lines[p].querySelector(".kill");
-    if (dead.has(p)) {
-      if (!lines[p].classList.contains("dead")) setLine(p, "dead", "Dead");
-      button.textContent = run ? "Killed" : "Revive " + p.toUpperCase();
-      button.disabled = !!run;
-      continue;
-    }
-    if (run && run.speaker === p) setLine(p, "live", "Writing");
-    else setLine(p, "", run ? "Standing by" : "Ready");
-    button.textContent = "Kill " + p.toUpperCase();
-    button.disabled = false;
+    const button = ports[p].querySelector(".kill");
+    const name = p.toUpperCase();
+    const writing = !!run && run.speaker === p && !dead.has(p);
+    ports[p].className = "port" + (dead.has(p) ? " dead" : writing ? " writing" : "");
+    if (!dead.has(p)) setState(p, writing ? "Writing" : run ? "Standing by" : "Ready");
+    button.textContent = dead.has(p) ? (run ? "Killed" : "Revive " + name) : "Kill " + name;
+    button.disabled = dead.has(p) && !!run;
   }
+  const speaker = run?.speaker;
+  $("sheet").style.setProperty("--speak", speaker ? `var(--${speaker})` : "var(--quiet)");
+  scene?.state(PROVIDERS.map((p) =>
+    dead.has(p) ? "dead" : !run ? "ready" : run.speaker === p ? "writing" : "waiting"));
 }
 
-// readStream calls the handlers for each piece of a chat completion stream and
-// returns how it ended: "done", an error message, or "cut".
+const say = (text) => { $("status").textContent = text; };
+const result = (text) => { $("result").textContent = text; };
+const seconds = (ms) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
+
+// ---- one answer
+
+// readStream calls the handlers for each piece of a chat stream and returns
+// how it ended: "done", "cut", or the gateway's own error message.
 async function readStream(response, onText, onComment) {
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
@@ -44,138 +72,125 @@ async function readStream(response, onText, onComment) {
       const { value, done } = await reader.read();
       if (done) return end;
       buffer += value;
-      let at;
-      while ((at = buffer.indexOf("\n\n")) >= 0) {
+      for (let at; (at = buffer.indexOf("\n\n")) >= 0; buffer = buffer.slice(at + 2)) {
         const event = buffer.slice(0, at);
-        buffer = buffer.slice(at + 2);
-        if (event.startsWith(": ")) {
-          onComment(event.slice(2));
-        } else if (event === "data: [DONE]") {
-          end = "done";
-        } else if (event.startsWith("data: ")) {
+        if (event.startsWith(": ")) onComment(event.slice(2));
+        else if (event === "data: [DONE]") end = "done";
+        else if (event.startsWith("data: ")) {
           const chunk = JSON.parse(event.slice(6));
           if (chunk.error) end = chunk.error.message;
-          else onText(chunk.choices[0]?.delta?.content || "", chunk.id);
+          else onText(chunk.choices[0]?.delta?.content || "");
         }
       }
     }
   } catch {
-    return end; // the connection was dropped
+    return end;
   }
 }
 
-function ask(url, model, headers) {
-  return fetch(url, {
+function send(key) {
+  if (real) {
+    return fetch("ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ run: key, question: $("question").value }),
+    });
+  }
+  return fetch("v1/chat/completions", {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...headers },
-    body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content: PROMPT }] }),
+    headers: {
+      "Content-Type": "application/json",
+      "X-Gateway-Trace": "1",
+      ...Object.fromEntries(PROVIDERS.map((p) => ["X-Provider-Key-" + p, key])),
+    },
+    body: JSON.stringify({
+      model: "live", stream: true, messages: [{ role: "user", content: "How do you survive this?" }],
+    }),
   });
 }
 
-function askReal(key) {
-  return fetch("ask", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ run: key, question: $("question").value }),
-  });
+function refusal(status) {
+  if (status === 400) return "Type a question of up to 300 characters.";
+  if (status === 429) {
+    return real
+      ? "Real answers are limited so that everyone gets some. Wait a minute, or switch to the simulated providers."
+      : "That was a lot of answers. Wait a few seconds and try again.";
+  }
+  return "No model was left to answer, and the gateway said so. Revive one and try again.";
 }
 
-async function throughGateway(r, key) {
-  const box = $("gateway");
-  const result = $("gateway-result");
-  const headers = Object.fromEntries(PROVIDERS.map((p) => ["X-Provider-Key-" + p, key]));
-  const response = await (real ? askReal(key) : ask("v1/chat/completions", "live", headers));
+async function answer(r, key) {
+  const response = await send(key);
   if (!response.ok) {
-    let why = "No provider was left to answer, and the gateway said so. Revive one and try again.";
-    if (response.status === 400) why = "Type a question of up to 300 characters.";
-    if (response.status === 429) {
-      why = real
-        ? "Real answers are limited. Wait a minute, or switch to the simulated providers."
-        : "You have started a lot of answers. Wait a few seconds and try again.";
-    }
-    result.textContent = why;
-    result.className = "result bad";
+    say(response.status >= 500 ? "Nobody left to ask" : READY);
+    result(refusal(response.status));
     return;
   }
 
-  const ids = new Set();
+  const box = $("answer");
+  box.replaceChildren();
   let span;
+  let length = 0;
+  let firstCut = 0;
+  let joins = 0;
+  let trace = null;
+
   const speak = (p) => {
     r.speaker = p;
     span = document.createElement("span");
     span.dataset.p = p;
     box.append(span);
-    drawLines();
+    drawPorts();
   };
-  const first = (response.headers.get("X-Gateway-Target") || "a")[0];
-  speak(first);
+  speak((response.headers.get("X-Gateway-Target") || "a")[0]);
+  say(`${r.speaker.toUpperCase()} is writing. Kill it.`);
 
-  let length = 0;
-  let joins = 0;
   const end = await readStream(
     response,
-    (text, id) => {
-      ids.add(id);
-      if (!length && text) result.textContent = "Writing.";
+    (text) => {
+      if (!text) return;
       length += text.length;
       span.append(text);
-      if (real && !joins && first === "a") $("direct").append(text);
+      scene?.word(PROVIDERS.indexOf(r.speaker));
     },
     (comment) => {
-      const m = comment.match(/^spliced from=(\w)\S* to=(\w)/);
+      if (comment.startsWith("trace ")) {
+        trace = JSON.parse(comment.slice(6));
+        return;
+      }
+      const m = comment.match(/^spliced from=(\w)\S* to=(\w).* gap_ms=(\d+)/);
       if (!m) return;
       joins++;
+      firstCut ||= length;
+      dead.add(m[1]);
+      setState(m[1], `Died at ${length}`);
       const mark = document.createElement("span");
       mark.className = "join";
-      mark.title = `${m[1].toUpperCase()} was cut, ${m[2].toUpperCase()} took over`;
+      mark.title = `${m[1].toUpperCase()} died here, ${m[2].toUpperCase()} took over`;
       box.append(mark);
-      setLine(m[1], "dead", `Cut after ${length} characters`);
       speak(m[2]);
-      $("status").textContent = `${m[2].toUpperCase()} took over in the same stream.`;
+      say(`${m[2].toUpperCase()} took over in ${seconds(+m[3])}`);
     },
   );
-  r.speaker = null;
-  if (real) {
-    const alone = $("direct").textContent.length;
-    const whole = end === "done" && !joins && first === "a";
-    $("direct-result").textContent = whole
-      ? `Complete: ${alone} characters.`
-      : alone
-        ? `The answer would have ended here, after ${alone} characters.`
-        : "Nothing. Provider A was dead before the first word.";
-    $("direct-result").className = "result " + (whole ? "good" : "bad");
-  }
-  const times = joins === 1 ? "one join" : `${joins} joins`;
-  if (end === "done") {
-    result.textContent = joins
-      ? `Complete: ${length} characters, ${times}, ${ids.size} stream id.`
-      : `Complete: ${length} characters from one provider. Run it again and kill one while it writes.`;
-    result.className = "result good";
-  } else {
-    result.textContent = `Incomplete, and marked as incomplete: no provider was left after ${length} characters.`;
-    result.className = "result bad";
-  }
-}
 
-async function straightToA(key) {
-  const box = $("direct");
-  const result = $("direct-result");
-  const response = await ask("direct/a/chat/completions", "live", { Authorization: "Bearer " + key });
-  if (!response.ok) {
-    result.textContent = "Failed before the first word.";
-    result.className = "result bad";
-    return;
+  r.speaker = null;
+  if (joins) {
+    const lost = document.createElement("span");
+    lost.className = "lost";
+    lost.textContent = "connection lost";
+    box.append(lost);
+    $("bare").hidden = false;
   }
-  let length = 0;
-  const end = await readStream(response, (text) => {
-    if (!length && text) result.textContent = "Writing.";
-    length += text.length;
-    box.append(text);
-  }, () => {});
-  result.textContent = end === "done"
-    ? `Complete: ${length} characters.`
-    : `Connection lost after ${length} characters. The rest never arrived.`;
-  result.className = "result " + (end === "done" ? "good" : "bad");
+  if (end === "done") {
+    say(joins ? "Finished" : "Finished, unharmed");
+    result(joins
+      ? `${length} characters in one stream, by ${joins + 1} models. Without the gateway it ends at ${firstCut}.`
+      : `${length} characters from one model. Run it again and kill it while it writes.`);
+  } else {
+    say("Nobody left to ask");
+    result(`Stopped at ${length} characters, and marked as incomplete so that no code mistakes it for a full answer.`);
+  }
+  if (trace) drawTimeline(trace);
 }
 
 // kill repeats until the server that is running the answer has heard it. With
@@ -197,123 +212,270 @@ async function kill(id, provider) {
 
 async function start() {
   const id = crypto.randomUUID();
-  const already = dead.size ? "." + [...dead].join("") : "";
+  const key = dead.size ? `${id}.${[...dead].join("")}` : id;
   run = { id, speaker: null };
-  $("mode").inert = true;
-  for (const name of ["gateway", "direct"]) {
-    $(name).replaceChildren();
-    $(name + "-result").textContent = "Waiting for the first word.";
-    $(name + "-result").className = "result";
-  }
-  $("start").disabled = true;
+  $("answer").replaceChildren();
+  $("answer").classList.remove("bare");
+  $("bare").hidden = true;
+  $("bare").setAttribute("aria-pressed", "false");
+  $("bare").textContent = "Show it without the gateway";
+  $("mode").disabled = $("start").disabled = true;
   $("start").textContent = "Answering";
-  $("status").textContent = dead.size === PROVIDERS.length
-    ? "Every provider is dead. Watch what the gateway says."
-    : "Now kill the one that is writing.";
-  drawLines();
-  if (matchMedia("(max-width: 55.99rem)").matches) {
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    document.querySelector(".bench").scrollIntoView({ behavior: still ? "auto" : "smooth" });
+  say("Asking");
+  result("");
+  drawPorts();
+  if (narrow.matches) $("rig").scrollIntoView({ behavior: still.matches ? "auto" : "smooth" });
+
+  try {
+    await answer(run, key);
+  } catch {
+    say("No connection");
+    result("Could not reach the server. Check your connection and try again.");
   }
-
-  const failed = (name) => () => {
-    $(name + "-result").textContent = "Could not reach the server. Check your connection and try again.";
-    $(name + "-result").className = "result bad";
-  };
-  const jobs = [throughGateway(run, id + already).catch(failed("gateway"))];
-  // A second real call would be a different answer, so real mode shows the
-  // first model's own words instead.
-  if (real) $("direct-result").textContent = "";
-  else jobs.push(straightToA(id + "-direct" + already).catch(failed("direct")));
-  await Promise.all(jobs);
-
   run = null;
-  $("mode").inert = false;
-  $("start").disabled = false;
+  $("mode").disabled = $("start").disabled = false;
   $("start").textContent = dead.size ? "Revive all and run again" : "Run it again";
-  $("status").textContent = "";
-  drawLines();
+  drawPorts();
 }
 
-$("start").addEventListener("click", () => {
-  if ($("start").textContent.startsWith("Revive")) {
-    dead.clear();
-    PROVIDERS.forEach((p) => setLine(p, "", "Ready"));
-  }
+$("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (run) return;
+  if ($("start").textContent.startsWith("Revive")) dead.clear();
   start();
 });
 
 for (const p of PROVIDERS) {
-  lines[p].querySelector(".kill").addEventListener("click", async () => {
+  ports[p].querySelector(".kill").addEventListener("click", async () => {
     if (!run) {
-      if (!dead.delete(p)) dead.add(p);
-      else setLine(p, "", "Ready");
+      if (dead.delete(p)) setState(p, "Ready");
+      else { dead.add(p); setState(p, "Dead"); }
       $("start").textContent = "Start the answer";
-      drawLines();
+      drawPorts();
       return;
     }
+    const speaking = run.speaker === p;
     dead.add(p);
-    setLine(p, "dead", "Cutting the line");
-    drawLines();
-    const { id } = run;
-    const calls = [kill(id, p)];
-    if (p === "a" && !real) calls.push(kill(id + "-direct", p));
-    const [landed] = await Promise.all(calls);
-    if (!landed) $("status").textContent = "The kill did not reach the server. Run it again.";
-    else if (lines[p].querySelector(".state").textContent === "Cutting the line") setLine(p, "dead", "Dead");
+    setState(p, "Dead");
+    if (speaking) say(`${p.toUpperCase()} is dead`);
+    drawPorts();
+    if (!(await kill(run.id, p))) say("The kill got lost. Try again.");
   });
 }
 
-const NOTES = {
-  sim: $("note").textContent,
-  real: "These are real models from Groq and Google, slowed to reading speed so that you have time to act. The second model has never seen the first one's plan. It gets the half answer and finishes it in its own words.",
+$("bare").addEventListener("click", () => {
+  const on = $("answer").classList.toggle("bare");
+  $("bare").setAttribute("aria-pressed", String(on));
+  $("bare").textContent = on ? "Show the whole answer" : "Show it without the gateway";
+});
+
+// ---- timeline
+
+const REASONS = {
+  ok: "finished",
+  stream_cut: "cut",
+  http_503: "already dead",
+  http_429: "over its limit",
+  http_502: "refused",
+  first_token_timeout: "too slow to start",
+  idle_timeout: "went silent",
 };
+
+function drawTimeline(trace) {
+  const total = Math.max(trace.total_ms, 1);
+  const at = (ms) => `${(ms / total) * 100}%`;
+  const list = $("bars");
+  list.replaceChildren();
+  const gaps = [];
+  trace.attempts.forEach((a, i) => {
+    const line = a.target[0];
+    const item = document.createElement("li");
+    item.dataset.line = line;
+    const who = document.createElement("div");
+    who.className = "who";
+    const name = document.createElement("span");
+    name.textContent = real ? models[PROVIDERS.indexOf(line)] : "Provider " + line.toUpperCase();
+    const what = document.createElement("span");
+    what.textContent = `${REASONS[a.result] || a.result} at ${seconds(a.end_ms)}`;
+    who.append(name, what);
+    const track = document.createElement("div");
+    track.className = "track";
+    const bar = (cls, from, to) => {
+      const el = document.createElement("i");
+      el.className = cls;
+      el.style.left = at(from);
+      el.style.width = `max(3px, ${at(to - from)})`;
+      track.append(el);
+    };
+    bar("wait", a.start_ms, a.first_token_ms || a.end_ms);
+    if (a.first_token_ms) bar("talk" + (a.result === "ok" ? "" : " cut"), a.first_token_ms, a.end_ms);
+    item.append(who, track);
+    list.append(item);
+    const before = trace.attempts[i - 1];
+    if (before?.first_token_ms && a.first_token_ms) gaps.push(a.first_token_ms - before.end_ms);
+  });
+  $("gap").textContent = gaps.length
+    ? `After a cut, the next model's first word arrived in ${gaps.map(seconds).join(" and then ")}. Striped means waiting, solid means writing. The times come from the gateway's own trace.`
+    : "Striped means waiting, solid means writing. The times come from the gateway's own trace.";
+  $("timeline").hidden = false;
+}
+
+// ---- 200 at once
+
+const TOTAL = 200;
+const strips = Array.from({ length: TOTAL }, () => document.createElement("i"));
+$("strips").append(...strips);
+
+$("stress").addEventListener("click", async () => {
+  const count = { n: 0, whole: 0, alone: 0, exact: 0 };
+  $("stress").disabled = true;
+  $("stress").textContent = "Breaking them";
+  for (const el of strips) { el.style.background = ""; el.className = ""; }
+  const show = () => {
+    $("t-whole").textContent = `${count.whole} of ${count.n}`;
+    $("t-alone").textContent = `${count.alone} of ${count.n}`;
+    $("t-exact").textContent = `${count.exact} of ${count.n}`;
+  };
+  try {
+    const response = await fetch("stress", { method: "POST" });
+    if (!response.ok) throw new Error("busy");
+    $("tally").hidden = false;
+    $("t-ms").textContent = "";
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      for (let at; (at = buffer.indexOf("\n")) >= 0; buffer = buffer.slice(at + 1)) {
+        const res = JSON.parse(buffer.slice(0, at));
+        if (res.ms !== undefined) {
+          $("t-ms").textContent = seconds(res.ms);
+          continue;
+        }
+        paintStrip(strips[count.n], res);
+        count.n++;
+        count.whole += res.whole;
+        count.alone += res.alone;
+        count.exact += res.exact;
+      }
+      show();
+    }
+    $("strips").setAttribute("aria-label", `${count.whole} of ${count.n} answers finished`);
+    $("stress-note").textContent = count.exact === count.n
+      ? "Simulated providers, so the right text is known and every byte was checked."
+      : "The outlined strips lost a phrase that the text really repeats at the join. Nobody can tell that apart from a model repeating itself.";
+  } catch {
+    $("stress-note").textContent = "The server is busy with someone else's test. Try again in a moment.";
+  }
+  $("stress").disabled = false;
+  $("stress").textContent = "Break another 200";
+});
+
+function paintStrip(el, res) {
+  const total = res.parts.reduce((sum, p) => sum + p.bytes, 0);
+  let from = 0;
+  const stops = res.parts.map((p) => {
+    const to = from + (p.bytes / total) * 100;
+    const stop = `var(--${PROVIDERS[p.line]}) ${from}% ${to}%`;
+    from = to;
+    return stop;
+  });
+  el.style.background = `linear-gradient(90deg, ${stops.join(", ")})`;
+  if (!res.exact) el.className = "odd";
+}
+
+// ---- code
+
+const base = `${location.origin}/v1`;
+const SNIPPETS = {
+  py: `from openai import OpenAI
+
+client = OpenAI(base_url="${base}", api_key="any")
+
+for chunk in client.chat.completions.create(
+    model="cut",
+    messages=[{"role": "user", "content": "hi"}],
+    stream=True,
+):
+    print(chunk.choices[0].delta.content or "", end="")`,
+  js: `import OpenAI from "openai";
+
+const client = new OpenAI({ baseURL: "${base}", apiKey: "any" });
+
+const stream = await client.chat.completions.create({
+  model: "cut",
+  messages: [{ role: "user", content: "hi" }],
+  stream: true,
+});
+for await (const chunk of stream) {
+  process.stdout.write(chunk.choices[0]?.delta?.content ?? "");
+}`,
+  sh: `curl -N ${base}/chat/completions \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"cut","stream":true,
+       "messages":[{"role":"user","content":"hi"}]}'
+
+# Look for the line that starts with ": spliced".
+# That is the join. Clients skip it.`,
+};
+const tabs = [...document.querySelectorAll("[role=tab]")];
+
+function openTab(tab) {
+  for (const t of tabs) {
+    t.setAttribute("aria-selected", String(t === tab));
+    t.tabIndex = t === tab ? 0 : -1;
+  }
+  $("code").setAttribute("aria-labelledby", tab.id);
+  $("snippet").textContent = SNIPPETS[tab.id.slice(4)];
+}
+tabs.forEach((tab, i) => {
+  tab.addEventListener("click", () => openTab(tab));
+  tab.addEventListener("keydown", (e) => {
+    const move = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!move) return;
+    const next = tabs[(i + move + tabs.length) % tabs.length];
+    openTab(next);
+    next.focus();
+  });
+});
+openTab(tabs[0]);
+
+$("copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("snippet").textContent);
+    $("copy").textContent = "Copied";
+  } catch {
+    getSelection().selectAllChildren($("snippet"));
+    $("copy").textContent = "Selected";
+  }
+  setTimeout(() => { $("copy").textContent = "Copy"; }, 1800);
+});
+
+// ---- start up
 
 function setMode(mode) {
   real = mode === "real";
   dead.clear();
   PROVIDERS.forEach((p, i) => {
-    setLine(p, "", "Ready");
-    lines[p].querySelector(".model").textContent = real ? models[i] : "";
+    ports[p].querySelector(".model").textContent = real ? models[i] : "Simulated";
   });
-  for (const name of ["gateway", "direct"]) {
-    $(name).replaceChildren();
-    $(name + "-result").className = "result";
-  }
   $("ask").hidden = !real;
-  $("gateway-result").textContent = "Each provider writes in its own colour, so you can see where they were joined.";
-  $("direct-title").textContent = real ? "Without the gateway" : "Straight to provider A";
-  $("direct-result").textContent = real
-    ? "What the first model wrote before you cut it."
-    : "The same answer with nothing in between.";
   $("note").textContent = NOTES[mode];
   $("start").textContent = "Start the answer";
-  $("status").textContent = "You can also kill a provider before you start.";
-  drawLines();
+  drawPorts();
 }
 
-$("mode").addEventListener("change", (e) => {
-  if (e.target.name === "mode") setMode(e.target.value);
-});
-$("mode").addEventListener("submit", (e) => e.preventDefault());
+$("mode").addEventListener("change", (e) => setMode(e.target.value));
+setMode("sim");
+new ResizeObserver(placeLight).observe($("rig"));
+document.fonts?.ready.then(placeLight);
 
 fetch("models").then((r) => r.json()).then((names) => {
+  if (names.length !== PROVIDERS.length) return;
   models = names;
-  $("mode").hidden = names.length !== PROVIDERS.length;
+  $("mode").hidden = false;
+  if (run) return;
+  document.querySelector("[value=real]").checked = true;
+  setMode("real");
 }).catch(() => {}); // the simulated providers still work
-
-const command = `curl -N ${location.origin}/v1/chat/completions \\
-  -H "Content-Type: application/json" \\
-  -d '{"model":"cut","stream":true,"messages":[{"role":"user","content":"hi"}]}'`;
-$("curl").textContent = command;
-$("copy").addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(command);
-    $("copy").textContent = "Copied";
-  } catch {
-    getSelection().selectAllChildren($("curl"));
-    $("copy").textContent = "Selected, now copy it";
-  }
-  setTimeout(() => ($("copy").textContent = "Copy command"), 2000);
-});
-drawLines();

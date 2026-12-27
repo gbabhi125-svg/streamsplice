@@ -1,7 +1,9 @@
 {
   "listen": "127.0.0.1:8080",
   "gateway_keys_env": "GATEWAY_KEYS",
+  "admin_key_env": "ADMIN_KEY",
   "trust_proxy": false,
+  "max_in_flight": 512,
   "rate_limit": { "per_minute": 60, "burst": 10 },
   "breaker": { "failures": 3, "cooldown": "20s" },
   "timeouts": { "first_token": "15s", "idle": "10s", "attempt": "60s", "total": "5m" },

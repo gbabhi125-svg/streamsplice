@@ -15,9 +15,11 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gbabhi125-svg/streamsplice/internal/breaker"
@@ -41,6 +43,9 @@ type Gateway struct {
 	keys     map[[32]byte]bool
 
 	bodyTimeout time.Duration
+	slots       chan struct{} // one per request that may run at once
+	draining    atomic.Bool
+	adminKey    string
 }
 
 func New(cfg *config.Config, log *slog.Logger) *Gateway {
@@ -62,6 +67,10 @@ func New(cfg *config.Config, log *slog.Logger) *Gateway {
 		keys:     map[[32]byte]bool{},
 
 		bodyTimeout: 30 * time.Second,
+		slots:       make(chan struct{}, cfg.MaxInFlight),
+	}
+	if cfg.AdminKeyEnv != "" {
+		g.adminKey = os.Getenv(cfg.AdminKeyEnv)
 	}
 	for _, targets := range cfg.Routes {
 		for _, t := range targets {
@@ -78,6 +87,24 @@ func New(cfg *config.Config, log *slog.Logger) *Gateway {
 
 func (g *Gateway) Metrics() *metrics.Registry { return g.metrics }
 
+// KeepStateFrom carries counters and open circuits over from the gateway this
+// one replaces, so that a config reload does not forget which providers are
+// down. Call it before the new gateway takes requests.
+func (g *Gateway) KeepStateFrom(old *Gateway) {
+	g.metrics = old.metrics
+	if g.cfg.Breaker != old.cfg.Breaker {
+		return
+	}
+	for id := range g.breakers {
+		if b := old.breakers[id]; b != nil {
+			g.breakers[id] = b
+		}
+	}
+}
+
+// Drain makes /readyz fail, so that load balancers stop sending requests.
+func (g *Gateway) Drain() { g.draining.Store(true) }
+
 // Open reports whether callers can use the gateway without a key.
 func (g *Gateway) Open() bool { return len(g.keys) == 0 }
 
@@ -86,7 +113,12 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/chat/completions", g.chat)
 	mux.HandleFunc("GET /v1/models", g.models)
 	mux.HandleFunc("GET /healthz", g.health)
-	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /readyz", g.ready)
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		if !g.admin(r) {
+			writeError(w, http.StatusUnauthorized, "invalid_api_key", "the admin key is required")
+			return
+		}
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		g.metrics.Write(w)
 	})
@@ -103,7 +135,23 @@ type exchange struct {
 	tried   int
 	last    *failure
 	from    string // target that failed last
+	trace   []attempt
 }
+
+// attempt is one try at one target. Times are milliseconds since the request
+// arrived. First is zero if no token came.
+type attempt struct {
+	Target string `json:"target"`
+	Start  int64  `json:"start_ms"`
+	First  int64  `json:"first_token_ms,omitempty"`
+	End    int64  `json:"end_ms"`
+	Bytes  int    `json:"bytes"` // text sent to the caller
+	Result string `json:"result"`
+}
+
+func (x *exchange) now() int64 { return time.Since(x.started).Milliseconds() }
+
+func (x *exchange) current() *attempt { return &x.trace[len(x.trace)-1] }
 
 func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	x := &exchange{id: newID(), header: r.Header, started: time.Now()}
@@ -144,6 +192,15 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	x.route = x.req.model
+	select {
+	case g.slots <- struct{}{}:
+		defer func() { <-g.slots }()
+	default:
+		g.metrics.Inc("gateway_shed_total")
+		setRetryAfter(w, time.Second)
+		writeError(w, http.StatusServiceUnavailable, "overloaded", "too many requests are running, try again shortly")
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), g.cfg.Timeouts.Total.D())
 	defer cancel()
@@ -157,7 +214,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	g.metrics.Inc("gateway_requests_total", "route", x.route, "outcome", outcome)
 	// Prompts, answers and keys are never logged.
 	g.log.Info("request", "id", x.id, "route", x.route, "stream", x.req.stream,
-		"outcome", outcome, "attempts", x.tried, "ms", time.Since(x.started).Milliseconds())
+		"outcome", outcome, "attempts", x.trace, "ms", x.now())
 }
 
 // attempts runs fn on each usable target in order. fn returns nil when the
@@ -179,8 +236,12 @@ func (g *Gateway) attempts(ctx context.Context, x *exchange, targets []config.Ta
 			continue
 		}
 		x.tried++
+		x.trace = append(x.trace, attempt{Target: t.ID(), Start: x.now()})
 		f := fn(t, key, own, permit)
 		if f == nil {
+			if a := x.current(); a.Result == "" {
+				a.End, a.Result = x.now(), "stopped"
+			}
 			return true
 		}
 		g.failed(x, t, f, permit)
@@ -191,12 +252,14 @@ func (g *Gateway) attempts(ctx context.Context, x *exchange, targets []config.Ta
 func (g *Gateway) failed(x *exchange, t config.Target, f *failure, permit *breaker.Permit) {
 	f.settle(permit)
 	x.last, x.from = f, t.ID()
+	x.current().End, x.current().Result = x.now(), f.reason
 	g.metrics.Inc("gateway_attempts_total", "target", t.ID(), "result", f.reason)
 	g.log.Warn("attempt failed", "id", x.id, "target", t.ID(), "reason", f.reason)
 }
 
-func (g *Gateway) succeeded(t config.Target, permit *breaker.Permit) {
+func (g *Gateway) succeeded(x *exchange, t config.Target, permit *breaker.Permit) {
 	permit.Success()
+	x.current().End, x.current().Result = x.now(), "ok"
 	g.metrics.Inc("gateway_attempts_total", "target", t.ID(), "result", "ok")
 }
 
@@ -216,7 +279,7 @@ func (g *Gateway) complete(ctx context.Context, w http.ResponseWriter, x *exchan
 		case f != nil:
 			return f
 		default:
-			g.succeeded(t, permit)
+			g.succeeded(x, t, permit)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("X-Gateway-Target", t.ID())
 			w.Header().Set("X-Gateway-Attempts", strconv.Itoa(x.tried))
@@ -286,7 +349,38 @@ func (g *Gateway) models(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": list})
 }
 
-func (g *Gateway) health(w http.ResponseWriter, _ *http.Request) {
+// admin reports whether r may see operational details.
+func (g *Gateway) admin(r *http.Request) bool {
+	if g.cfg.AdminKeyEnv == "" {
+		return true
+	}
+	given := sha256.Sum256([]byte(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")))
+	want := sha256.Sum256([]byte(g.adminKey))
+	// An admin key that was named but never set locks the door.
+	return g.adminKey != "" && given == want
+}
+
+// ready fails while the gateway is shutting down, or when no route has a
+// target left to call.
+func (g *Gateway) ready(w http.ResponseWriter, _ *http.Request) {
+	if g.draining.Load() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
+		return
+	}
+	for _, b := range g.breakers {
+		if s, _ := b.State(); s != breaker.Open {
+			writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+			return
+		}
+	}
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "every circuit is open"})
+}
+
+func (g *Gateway) health(w http.ResponseWriter, r *http.Request) {
+	if !g.admin(r) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
 	circuits := map[string]string{}
 	for id, b := range g.breakers {
 		s, _ := b.State()

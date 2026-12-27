@@ -121,7 +121,7 @@ func (g *Gateway) stream(ctx context.Context, w http.ResponseWriter, x *exchange
 		case f != nil:
 			return f
 		default:
-			g.succeeded(t, permit)
+			g.succeeded(x, t, permit)
 			outcome = "ok"
 			if a.splices > 0 {
 				outcome = "ok_after_splice"
@@ -131,14 +131,19 @@ func (g *Gateway) stream(ctx context.Context, w http.ResponseWriter, x *exchange
 		}
 		return nil
 	})
-	if settled {
+	if !settled && !a.committed {
+		g.exhausted(w, x, targets)
 		return outcome
 	}
-	if a.committed {
+	if !settled {
 		g.interrupt(a, "the provider failed part way and no other target could continue")
-		return "interrupted"
+		outcome = "interrupted"
 	}
-	g.exhausted(w, x, targets)
+	// Clients ignore SSE comments, so this is safe to add after the end.
+	if x.header.Get("X-Gateway-Trace") != "" {
+		b, _ := json.Marshal(map[string]any{"id": x.id, "outcome": outcome, "attempts": x.trace, "total_ms": x.now()})
+		a.write([]byte(": trace "), b, []byte("\n\n"))
+	}
 	return outcome
 }
 
@@ -182,12 +187,15 @@ func (g *Gateway) relay(parent context.Context, x *exchange, a *answer, t config
 	begin := func() error {
 		started = true
 		first.Stop()
+		x.current().First = x.now()
 		if resuming {
 			a.splices++
+			gap := time.Duration(x.now()-x.trace[len(x.trace)-2].End) * time.Millisecond
+			g.metrics.Observe("gateway_takeover_seconds", gap, "to", t.ID())
 			g.metrics.Inc("gateway_splices_total", "from", x.from, "to", t.ID())
 			// Clients ignore SSE comments. This one is for people reading the wire.
-			return a.write(fmt.Appendf(nil, ": spliced from=%s to=%s after_bytes=%d reason=%s\n\n",
-				x.from, t.ID(), len(sent), x.last.reason))
+			return a.write(fmt.Appendf(nil, ": spliced from=%s to=%s after_bytes=%d reason=%s gap_ms=%d\n\n",
+				x.from, t.ID(), len(sent), x.last.reason, gap.Milliseconds()))
 		}
 		h := a.w.Header()
 		h.Set("Content-Type", "text/event-stream")
@@ -196,7 +204,7 @@ func (g *Gateway) relay(parent context.Context, x *exchange, a *answer, t config
 		h.Set("X-Gateway-Target", t.ID())
 		h.Set("X-Gateway-Attempts", strconv.Itoa(x.tried))
 		a.committed = true
-		g.metrics.FirstToken(x.route, time.Since(x.started))
+		g.metrics.Observe("gateway_first_token_seconds", time.Since(x.started), "route", x.route)
 		for _, b := range held {
 			if err := a.event(b); err != nil {
 				return err
@@ -274,6 +282,7 @@ func (g *Gateway) relay(parent context.Context, x *exchange, a *answer, t config
 			return err, nil
 		}
 		a.text.WriteString(text)
+		x.current().Bytes += len(text)
 		finished = finished || c.finished()
 	}
 }

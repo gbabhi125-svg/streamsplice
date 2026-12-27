@@ -70,6 +70,7 @@ func handler(delay time.Duration, real []chaos.Real) (http.Handler, error) {
 	up := http.NewServeMux()
 	up.Handle("/live/", http.StripPrefix("/live", live))
 	up.Handle("/", chaos.Handler(delay))
+	up.Handle("/fast/", http.StripPrefix("/fast", chaos.Handler(0)))
 	for i, r := range real {
 		line := string(rune('a' + i))
 		up.Handle("/real/"+line+"/", live.Relay(line, r))
@@ -100,9 +101,13 @@ func handler(delay time.Duration, real []chaos.Real) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", gw)
 	mux.Handle("GET /healthz", gw)
-	mux.Handle("POST /direct/", http.StripPrefix("/direct", live))
 	mux.HandleFunc("POST /kill", kill(live))
-	mux.Handle("/", http.FileServerFS(files))
+	mux.Handle("/", cached(http.FileServerFS(files)))
+	run, err := stress(base + "/fast")
+	if err != nil {
+		return nil, err
+	}
+	mux.HandleFunc("POST /stress", run)
 
 	names := []string{}
 	for _, r := range real {
@@ -173,6 +178,7 @@ func ask(gw http.Handler) http.HandlerFunc {
 		in.URL.Path = "/v1/chat/completions"
 		in.Body = io.NopCloser(bytes.NewReader(body))
 		in.ContentLength = int64(len(body))
+		in.Header.Set("X-Gateway-Trace", "1")
 		for _, line := range []string{"A", "B", "C"} {
 			in.Header.Set("X-Provider-Key-"+line, q.Run)
 		}
@@ -197,6 +203,19 @@ func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(v)
+}
+
+// cached lets the CDN keep the page's files, so that they do not each wake the
+// server. Vercel empties its cache on every deploy, and browsers always ask.
+func cached(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/fonts/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "public, max-age=0, s-maxage=86400, must-revalidate")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func headers(next http.Handler) http.Handler {

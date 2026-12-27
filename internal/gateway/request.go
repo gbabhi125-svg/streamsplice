@@ -9,8 +9,9 @@ import (
 // repeated words show exactly where the two texts meet, including whether a
 // space belongs there. The gateway removes them again.
 const continuePrompt = "Your previous reply was cut off by a network error. " +
-	"Start by repeating its last five words exactly as written, then carry straight on to the end. " +
-	"Do not repeat or summarise anything else, and do not mention the interruption."
+	"Start by repeating its last five words exactly as written, then carry straight on. " +
+	"If it stopped inside a sentence, finish that same sentence first, so that it reads as if nothing happened. " +
+	"Keep to the length it was heading for. Do not repeat or summarise anything else, and do not mention the interruption."
 
 // bytesPerToken is a rough average for English, used to work out how much of
 // the caller's token limit is already spent. minBudget leaves room to finish.
