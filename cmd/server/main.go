@@ -116,8 +116,8 @@ func handler(delay time.Duration, real []chaos.Real) (http.Handler, error) {
 	mux.HandleFunc("POST /stress", run)
 
 	if len(real) > 0 {
-		// Real answers use up a quota, so each visitor gets 5 and then 2 a minute.
-		realGW, err := newGateway(config.RateLimit{PerMinute: 2, Burst: 5},
+		// Real answers use up a quota, so each visitor gets 6 and then 6 a minute.
+		realGW, err := newGateway(config.RateLimit{PerMinute: 6, Burst: 6},
 			map[string]config.Provider{
 				"a": {BaseURL: base + "/real/a"},
 				"b": {BaseURL: base + "/real/b"},
