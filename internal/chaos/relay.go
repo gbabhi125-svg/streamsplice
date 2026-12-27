@@ -17,7 +17,10 @@ type Real struct {
 	Name  string // shown to visitors
 	URL   string // base URL of an OpenAI-compatible API
 	Model string
-	Key   string
+	// Effort is how long the model thinks before its first word. Too much of it
+	// is time the reader spends waiting after a cut.
+	Effort string
+	Key    string
 }
 
 const (
@@ -43,7 +46,7 @@ func (l *Live) Relay(provider string, real Real) http.Handler {
 			return
 		}
 		body, _ := json.Marshal(map[string]any{
-			"model": real.Model, "stream": true, "max_tokens": maxAnswer, "reasoning_effort": "low",
+			"model": real.Model, "stream": true, "max_tokens": maxAnswer, "reasoning_effort": real.Effort,
 			"messages": append([]message{{"system", instructions}}, msgs...),
 		})
 		ctx, cancel := context.WithCancel(r.Context())

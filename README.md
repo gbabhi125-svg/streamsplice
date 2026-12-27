@@ -4,9 +4,9 @@ An OpenAI-compatible gateway in Go that finishes an answer when the model provid
 
 Simple failover happens before the first token: the request fails, so you send it somewhere else. The harder case is a stream that breaks after 200 words. The reader already has half an answer, and a retry would start again from the top. StreamSplice hands the half-finished text to the next provider, asks it to carry on, removes any words it repeats, and keeps the same stream open.
 
-**Live: https://streamsplice.vercel.app** Ask real models a question, kill the one that is writing, and watch the next one finish its sentence.
+**Live: https://streamsplice.vercel.app** Ask real models a question, pull the plug of the one that is writing, and watch the next one finish its sentence.
 
-[![The live page: one model was killed and the next one is finishing its sentence](cmd/server/static/share.png)](https://streamsplice.vercel.app)
+[![The live page, a telephone switchboard: one cord was pulled and the next one is plugged in, finishing the sentence](cmd/server/static/share.png)](https://streamsplice.vercel.app)
 
 ## See it break and recover
 
@@ -18,7 +18,7 @@ go run ./cmd/demo
 
 This starts the gateway and a fake provider that fails on purpose, then shows an outage, a mid-answer cut, 1,000 answers under random failures, and the latency the gateway adds.
 
-To run the live page on your own machine, use `go run ./cmd/server` and open http://localhost:3000. You can kill three providers while they write.
+To run the live page on your own machine, use `go run ./cmd/server` and open http://localhost:3000. You can unplug three providers while they write. The 3D switchboard is in `cmd/server/board`, and `npm install && npm run build` there rebuilds it. The Go build does not need Node.
 
 With `GROQ_API_KEY` and `GEMINI_API_KEY` set, the page also offers real models and takes your own question. Real answers are limited to 5 in a row and then 2 a minute for each visitor, and the server writes everything in the request except the question, so the page cannot be used as a free API.
 

@@ -2,15 +2,15 @@
 
 const $ = (id) => document.getElementById(id);
 const PROVIDERS = ["a", "b", "c"];
-const ports = Object.fromEntries([...document.querySelectorAll(".port")].map((el) => [el.dataset.p, el]));
+const keys = Object.fromEntries([...document.querySelectorAll(".kill")].map((el) => [el.dataset.p, el]));
 const narrow = matchMedia("(max-width: 63.99rem)");
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 const NOTES = {
-  sim: "These providers are simulated, so breaking them costs nothing. The gateway is the real one, and a kill drops a real connection.",
-  real: "Groq and Google models, slowed to reading speed so that you have time to act. A kill drops the real connection.",
+  sim: "These providers are simulated, so breaking them costs nothing. The gateway is the real one, and pulling a plug drops a real connection.",
+  real: "Groq and Google models, slowed to reading speed so that you have time to act. Pulling a plug drops the real connection.",
 };
-const READY = "Gateway ready";
+const READY = "Ready";
 
 // The server fills these in when it has keys for real models.
 const models = document.documentElement.dataset.models.split("|").filter(Boolean);
@@ -18,47 +18,48 @@ let real = false;
 const dead = new Set();
 let run = null; // the answer in progress: { id, speaker }
 
-// ---- light
+// ---- the board
 
-const scene = window.createScene($("scene")) || window.createFlatScene($("scene"));
+let board = null; // arrives a moment after the page, which works without it
 
-function placeLight() {
-  if (!scene) return;
-  const box = $("scene").getBoundingClientRect();
-  const label = $("status").getBoundingClientRect();
-  const tops = PROVIDERS.map((p) => {
-    const r = ports[p].getBoundingClientRect();
-    return r.left + r.width / 2 - box.left;
-  });
-  const half = Math.min(box.width * 0.4, 175);
-  scene.place(tops, [box.width / 2, label.top + label.height / 2 - box.top, half, 29]);
-}
+const modelName = (p) => (real ? models[PROVIDERS.indexOf(p)] : "Simulated " + p.toUpperCase());
 
-// ---- drawing
-
-function setState(p, text) {
-  ports[p].querySelector(".state").textContent = text;
-}
-
-function drawPorts() {
+function drawBoard() {
   for (const p of PROVIDERS) {
-    const button = ports[p].querySelector(".kill");
-    const name = p.toUpperCase();
     const writing = !!run && run.speaker === p && !dead.has(p);
-    ports[p].className = "port" + (dead.has(p) ? " dead" : writing ? " writing" : "");
-    if (!dead.has(p)) setState(p, writing ? "Writing" : run ? "Standing by" : "Ready");
-    button.textContent = dead.has(p) ? (run ? "Killed" : "Revive " + name) : "Kill " + name;
-    button.disabled = dead.has(p) && !!run;
+    const name = p.toUpperCase();
+    keys[p].className = "kill" + (dead.has(p) ? " dead" : writing ? " writing" : "");
+    keys[p].textContent = dead.has(p) ? (run ? name + " is out" : "Plug " + name + " back in") : "Pull " + name;
+    keys[p].disabled = dead.has(p) && !!run;
   }
-  const speaker = run?.speaker;
-  $("sheet").style.setProperty("--speak", speaker ? `var(--${speaker})` : "var(--quiet)");
-  scene?.state(PROVIDERS.map((p) =>
+  board?.state(PROVIDERS.map((p) =>
     dead.has(p) ? "dead" : !run ? "ready" : run.speaker === p ? "writing" : "waiting"));
 }
 
+const boardOptions = () => ({
+  names: PROVIDERS.map(modelName),
+  onPull: (line) => pullPlug(PROVIDERS[line]),
+  onTooSlow: useFlatBoard,
+});
+
+async function useFlatBoard() {
+  const { createFlatBoard } = await import("./flat.js");
+  board = createFlatBoard($("scene"), boardOptions());
+  drawBoard();
+}
+
+(async () => {
+  try {
+    const { createBoard } = await import("./board.js");
+    board = await createBoard($("scene"), boardOptions());
+  } catch { /* fall through to the drawing */ }
+  if (board) drawBoard();
+  else useFlatBoard();
+})();
+
 const say = (text) => { $("status").textContent = text; };
 const result = (text) => { $("result").textContent = text; };
-const seconds = (ms) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
+const seconds = (ms) => (ms < 1000 ? `${Math.round(ms)}\u00a0ms` : `${(ms / 1000).toFixed(1)}\u00a0s`);
 
 // ---- one answer
 
@@ -117,7 +118,7 @@ function refusal(status) {
       ? "Real answers are limited so that everyone gets some. Wait a minute, or switch to the simulated providers."
       : "That was a lot of answers. Wait a few seconds and try again.";
   }
-  return "No model was left to answer, and the gateway said so. Revive one and try again.";
+  return "No model was left to answer, and the gateway said so. Plug one back in and try again.";
 }
 
 async function answer(r, key) {
@@ -141,10 +142,10 @@ async function answer(r, key) {
     span = document.createElement("span");
     span.dataset.p = p;
     box.append(span);
-    drawPorts();
+    drawBoard();
   };
   speak((response.headers.get("X-Gateway-Target") || "a")[0]);
-  say(`${r.speaker.toUpperCase()} is writing. Kill it.`);
+  say(`${modelName(r.speaker)} is writing. Pull it out!`);
 
   const end = await readStream(
     response,
@@ -152,7 +153,7 @@ async function answer(r, key) {
       if (!text) return;
       length += text.length;
       span.append(text);
-      scene?.word(PROVIDERS.indexOf(r.speaker));
+      board?.word(PROVIDERS.indexOf(r.speaker));
     },
     (comment) => {
       if (comment.startsWith("trace ")) {
@@ -164,13 +165,12 @@ async function answer(r, key) {
       joins++;
       firstCut ||= length;
       dead.add(m[1]);
-      setState(m[1], `Died at ${length}`);
       const mark = document.createElement("span");
       mark.className = "join";
-      mark.title = `${m[1].toUpperCase()} died here, ${m[2].toUpperCase()} took over`;
+      mark.title = `${modelName(m[1])} was cut here, ${modelName(m[2])} took over`;
       box.append(mark);
       speak(m[2]);
-      say(`${m[2].toUpperCase()} took over in ${seconds(+m[3])}`);
+      say(`${modelName(m[2])} took over in ${seconds(+m[3])}`);
     },
   );
 
@@ -186,7 +186,7 @@ async function answer(r, key) {
     say(joins ? "Finished" : "Finished, unharmed");
     result(joins
       ? `${length} characters in one stream, by ${joins + 1} models. Without the gateway it ends at ${firstCut}.`
-      : `${length} characters from one model. Run it again and kill it while it writes.`);
+      : `${length} characters from one model. Run it again and pull its plug while it writes.`);
   } else {
     say("Nobody left to ask");
     result(`Stopped at ${length} characters, and marked as incomplete so that no code mistakes it for a full answer.`);
@@ -224,7 +224,7 @@ async function start() {
   $("start").textContent = "Answering";
   say("Asking");
   result("");
-  drawPorts();
+  drawBoard();
   if (narrow.matches) $("rig").scrollIntoView({ behavior: still.matches ? "auto" : "smooth" });
 
   try {
@@ -235,34 +235,32 @@ async function start() {
   }
   run = null;
   $("mode").disabled = $("start").disabled = false;
-  $("start").textContent = dead.size ? "Revive all and run again" : "Run it again";
-  drawPorts();
+  $("start").textContent = dead.size ? "Plug all in and run again" : "Run it again";
+  drawBoard();
 }
 
 $("form").addEventListener("submit", (e) => {
   e.preventDefault();
   if (run) return;
-  if ($("start").textContent.startsWith("Revive")) dead.clear();
+  if ($("start").textContent.startsWith("Plug all")) dead.clear();
   start();
 });
 
-for (const p of PROVIDERS) {
-  ports[p].querySelector(".kill").addEventListener("click", async () => {
-    if (!run) {
-      if (dead.delete(p)) setState(p, "Ready");
-      else { dead.add(p); setState(p, "Dead"); }
-      $("start").textContent = "Start the answer";
-      drawPorts();
-      return;
-    }
-    const speaking = run.speaker === p;
-    dead.add(p);
-    setState(p, "Dead");
-    if (speaking) say(`${p.toUpperCase()} is dead`);
-    drawPorts();
-    if (!(await kill(run.id, p))) say("The kill got lost. Try again.");
-  });
+async function pullPlug(p) {
+  if (!run) {
+    if (!dead.delete(p)) dead.add(p);
+    $("start").textContent = "Start the answer";
+    drawBoard();
+    return;
+  }
+  if (dead.has(p)) return;
+  const speaking = run.speaker === p;
+  dead.add(p);
+  if (speaking) say(`${modelName(p)} is cut off`);
+  drawBoard();
+  if (!(await kill(run.id, p))) say("The pull did not reach the server. Try again.");
 }
+for (const p of PROVIDERS) keys[p].addEventListener("click", () => pullPlug(p));
 
 $("bare").addEventListener("click", () => {
   const on = $("answer").classList.toggle("bare");
@@ -295,7 +293,7 @@ function drawTimeline(trace) {
     const who = document.createElement("div");
     who.className = "who";
     const name = document.createElement("span");
-    name.textContent = real ? models[PROVIDERS.indexOf(line)] : "Provider " + line.toUpperCase();
+    name.textContent = modelName(line);
     const what = document.createElement("span");
     what.textContent = `${REASONS[a.result] || a.result} at ${seconds(a.end_ms)}`;
     who.append(name, what);
@@ -458,13 +456,11 @@ $("copy").addEventListener("click", async () => {
 function setMode(mode) {
   real = mode === "real";
   dead.clear();
-  PROVIDERS.forEach((p, i) => {
-    ports[p].querySelector(".model").textContent = real ? models[i] : "Simulated";
-  });
+  board?.names(PROVIDERS.map(modelName));
   $("ask").hidden = !real;
   $("note").textContent = NOTES[mode];
   $("start").textContent = "Start the answer";
-  drawPorts();
+  drawBoard();
 }
 
 $("mode").addEventListener("change", (e) => setMode(e.target.value));
@@ -475,5 +471,3 @@ if (models.length === PROVIDERS.length) {
 } else {
   setMode("sim");
 }
-new ResizeObserver(placeLight).observe($("rig"));
-document.fonts?.ready.then(placeLight);

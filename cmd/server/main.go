@@ -53,9 +53,9 @@ func realProviders() []chaos.Real {
 	const groqURL = "https://api.groq.com/openai/v1"
 	const geminiURL = "https://generativelanguage.googleapis.com/v1beta/openai"
 	return []chaos.Real{
-		{Name: "GPT-OSS 120B", URL: groqURL, Model: "openai/gpt-oss-120b", Key: groq},
-		{Name: "Gemini Flash-Lite", URL: geminiURL, Model: "gemini-3.5-flash-lite", Key: gemini},
-		{Name: "GPT-OSS 20B", URL: groqURL, Model: "openai/gpt-oss-20b", Key: groq},
+		{Name: "GPT-OSS 120B", URL: groqURL, Model: "openai/gpt-oss-120b", Effort: "low", Key: groq},
+		{Name: "Gemini Flash-Lite", URL: geminiURL, Model: "gemini-3.5-flash-lite", Effort: "minimal", Key: gemini},
+		{Name: "GPT-OSS 20B", URL: groqURL, Model: "openai/gpt-oss-20b", Effort: "low", Key: groq},
 	}
 }
 

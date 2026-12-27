@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>StreamSplice: kill the AI mid-sentence, the sentence finishes</title>
+<title>StreamSplice: pull the plug mid-sentence, the sentence finishes</title>
 <meta name="description" content="A gateway in Go that passes a half-finished AI answer to the next model, inside the same stream. Try to break it.">
-<meta name="theme-color" content="#07343d">
+<meta name="theme-color" content="#ffcf21">
 <meta property="og:title" content="StreamSplice">
-<meta property="og:description" content="Kill the AI mid-sentence. The sentence finishes.">
+<meta property="og:description" content="Pull the plug on an AI mid-sentence. The sentence finishes.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://streamsplice.vercel.app">
 <meta property="og:image" content="https://streamsplice.vercel.app/share.png">
@@ -15,7 +15,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
-<script src="scene.js" defer></script>
+<link rel="modulepreload" href="board.js">
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -27,7 +27,7 @@
 <main>
   <section class="hero">
     <div class="pitch">
-      <h1>Kill the AI <span class="keep">mid-sentence.</span> The sentence finishes.</h1>
+      <h1>Pull the plug <span class="keep">mid-sentence.</span> The sentence finishes.</h1>
       <p class="lead">StreamSplice is a gateway written in Go. When a model dies half way through an answer, the next one picks up the same sentence, in the same stream.</p>
 
       <form id="form">
@@ -41,22 +41,20 @@
           <textarea id="question" rows="2" maxlength="300">Why does the sky turn red at sunset?</textarea>
         </div>
         <button id="start">Start the answer</button>
-        <p id="note"></p>
       </form>
+      <p id="note"></p>
     </div>
 
     <div class="rig" id="rig">
-      <div class="ports">
-        <div class="port" data-p="a"><b>A</b><span class="model">Provider A</span><span class="state"></span><button type="button" class="kill"></button></div>
-        <div class="port" data-p="b"><b>B</b><span class="model">Provider B</span><span class="state"></span><button type="button" class="kill"></button></div>
-        <div class="port" data-p="c"><b>C</b><span class="model">Provider C</span><span class="state"></span><button type="button" class="kill"></button></div>
-      </div>
-      <div class="light">
-        <canvas id="scene" aria-hidden="true"></canvas>
-        <p id="status" role="status">Gateway ready</p>
+      <div class="board"><canvas id="scene" aria-hidden="true"></canvas></div>
+      <div class="keys">
+        <button type="button" class="kill" data-p="a"></button>
+        <button type="button" class="kill" data-p="b"></button>
+        <button type="button" class="kill" data-p="c"></button>
       </div>
       <article class="sheet" id="sheet">
-        <p id="answer" aria-label="Answer"><span class="empty">The answer lands here. Start it, then kill whichever model is writing.</span></p>
+        <p id="status" role="status">Ready</p>
+        <p id="answer" aria-label="Answer"><span class="empty">Your answer prints here. Start it, then grab the plug that is in the jack and pull.</span></p>
         <footer>
           <p id="result"></p>
           <button type="button" id="bare" hidden aria-pressed="false">Show it without the gateway</button>
@@ -65,6 +63,7 @@
     </div>
   </section>
 
+  <div class="pages">
   <section id="timeline" hidden>
     <h2>What just happened</h2>
     <p id="gap"></p>
@@ -129,6 +128,7 @@
     <p>Tool calls and JSON output are not joined. Half a JSON object finished by another model is not safe to trust, so the caller gets an error instead.</p>
     <p>A second model finishes the thought in its own words. It never knew what the first one was going to say, and a small model can make a clumsy join.</p>
   </section>
+  </div>
 </main>
 
 <footer class="end">Built by <a href="https://gbabhilash-portfolio.vercel.app">G B Abhilash</a></footer>
