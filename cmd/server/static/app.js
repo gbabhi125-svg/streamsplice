@@ -39,7 +39,9 @@ function drawBoard() {
 const boardOptions = () => ({
   names: PROVIDERS.map(modelName),
   onPull: (line) => pullPlug(PROVIDERS[line]),
+  onPlug: (line) => plugIn(line),
   onTooSlow: useFlatBoard,
+  sound,
 });
 
 async function useFlatBoard() {
@@ -48,7 +50,13 @@ async function useFlatBoard() {
   drawBoard();
 }
 
+let sound = null;
+
 (async () => {
+  try {
+    ({ sound } = await import("./sound.js"));
+    $("sound").hidden = !window.AudioContext;
+  } catch { /* a quiet desk works too */ }
   try {
     const { createBoard } = await import("./board.js");
     board = await createBoard($("scene"), boardOptions());
@@ -133,6 +141,8 @@ async function answer(r, key) {
   box.replaceChildren();
   let span;
   let length = 0;
+  let words = 0;
+  let inWord = false;
   let firstCut = 0;
   let joins = 0;
   let trace = null;
@@ -153,7 +163,13 @@ async function answer(r, key) {
       if (!text) return;
       length += text.length;
       span.append(text);
-      board?.word(PROVIDERS.indexOf(r.speaker));
+      for (const c of text) {
+        const letter = /\S/.test(c);
+        if (letter && !inWord) words++;
+        inWord = letter;
+      }
+      board?.word(PROVIDERS.indexOf(r.speaker), words, text.length);
+      sound?.key();
     },
     (comment) => {
       if (comment.startsWith("trace ")) {
@@ -175,6 +191,8 @@ async function answer(r, key) {
   );
 
   r.speaker = null;
+  board?.end();
+  if (end === "done") sound?.bell();
   if (joins) {
     const lost = document.createElement("span");
     lost.className = "lost";
@@ -224,6 +242,7 @@ async function start() {
   $("start").textContent = "Answering";
   say("Asking");
   result("");
+  board?.begin();
   drawBoard();
   if (narrow.matches) $("rig").scrollIntoView({ behavior: still.matches ? "auto" : "smooth" });
 
@@ -261,6 +280,23 @@ async function pullPlug(p) {
   if (!(await kill(run.id, p))) say("The pull did not reach the server. Try again.");
 }
 for (const p of PROVIDERS) keys[p].addEventListener("click", () => pullPlug(p));
+
+// plugIn starts an answer with the plug that a visitor pushed into the jack.
+// The gateway tries its models in order, so the ones before it have to be out.
+function plugIn(line) {
+  if (run) return;
+  PROVIDERS.forEach((p, i) => { if (i < line) dead.add(p); });
+  dead.delete(PROVIDERS[line]);
+  if (real && !$("question").value.trim()) $("question").value = $("question").defaultValue;
+  start();
+}
+
+$("sound").addEventListener("click", () => {
+  const on = sound.toggle();
+  $("sound").setAttribute("aria-pressed", String(on));
+  $("sound").textContent = on ? "Sound on" : "Sound off";
+  if (on) sound.plugIn();
+});
 
 $("bare").addEventListener("click", () => {
   const on = $("answer").classList.toggle("bare");
@@ -363,7 +399,7 @@ $("stress").addEventListener("click", async () => {
     $("strips").setAttribute("aria-label", `${count.whole} of ${count.n} answers finished`);
     $("stress-note").textContent = count.exact === count.n
       ? "Simulated providers, so the right text is known and every byte was checked."
-      : "The outlined strips lost a phrase that the text really repeats at the join. Nobody can tell that apart from a model repeating itself.";
+      : "The ringed lamps lost a phrase that the text really repeats at the join. Nobody can tell that apart from a model repeating itself.";
   } catch {
     $("stress-note").textContent = "The server is busy with someone else's test. Try again in a moment.";
   }
@@ -381,7 +417,8 @@ function paintStrip(el, res) {
     return stop;
   });
   el.style.background = `linear-gradient(90deg, ${stops.join(", ")})`;
-  if (!res.exact) el.className = "odd";
+  el.style.setProperty("--glow", `var(--${PROVIDERS[res.parts.at(-1).line]})`);
+  el.className = res.exact ? "on" : "on odd";
 }
 
 // ---- code
@@ -471,3 +508,14 @@ if (models.length === PROVIDERS.length) {
 } else {
   setMode("sim");
 }
+
+// The game waits until it is near, so that it costs the first view nothing.
+new IntersectionObserver(async ([entry], observer) => {
+  if (!entry.isIntersecting) return;
+  observer.disconnect();
+  const { startGame } = await import("./game.js");
+  startGame({
+    box: $("game-text"), title: $("game-title"), status: $("game-status"),
+    next: $("game-next"), fresh: $("game-fresh"), models,
+  });
+}, { rootMargin: "900px" }).observe(document.querySelector(".game"));

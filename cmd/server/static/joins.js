@@ -67,6 +67,8 @@ export function faults(before, after) {
   const words = (s) => s.toLowerCase().match(/[\p{L}\p{N}'’-]+/gu) || [];
   const [left, right] = [words(before).slice(-12), words(after).slice(0, 12)];
   for (let n = Math.min(left.length, right.length, 8); n > 0; n--) {
+    // "…the wheel train. The wheel train moves…" is good English.
+    if (n < 5 && /[.!?]["”’)]*\s*$/.test(before)) break;
     if (left.slice(-n).join(" ") === right.slice(0, n).join(" ")) {
       found.push(n > 1 ? `repeats ${n} words` : "repeats a word");
       break;

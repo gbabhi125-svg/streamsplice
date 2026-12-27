@@ -21,7 +21,8 @@
 <body>
 <header class="top">
   <span class="name">StreamSplice</span>
-  <a href="https://github.com/gbabhi125-svg/streamsplice">Source on GitHub</a>
+  <button type="button" id="sound" aria-pressed="false" hidden>Sound off</button>
+  <a href="https://github.com/gbabhi125-svg/streamsplice">GitHub</a>
 </header>
 
 <main>
@@ -54,7 +55,7 @@
       </div>
       <article class="sheet" id="sheet">
         <p id="status" role="status">Ready</p>
-        <p id="answer" aria-label="Answer"><span class="empty">Your answer prints here. Start it, then grab the plug that is in the jack and pull.</span></p>
+        <p id="answer" aria-label="Answer"><span class="empty">Your answer prints here. Press start, or push a plug into the jack yourself. Then pull it out while it writes.</span></p>
         <footer>
           <p id="result"></p>
           <button type="button" id="bare" hidden aria-pressed="false">Show it without the gateway</button>
@@ -70,14 +71,32 @@
     <ol id="bars"></ol>
   </section>
 
+  <section class="game">
+    <div class="intro">
+      <h2>Can you find the join?</h2>
+      <p>Two real models wrote this answer. The first one was cut off somewhere in the middle, and the second one had to finish it.</p>
+    </div>
+    <div class="play">
+      <h3 id="game-title"></h3>
+      <div id="game-text" role="group" aria-label="The words of the answer"></div>
+      <p id="game-status" role="status"></p>
+      <div class="row">
+        <button type="button" id="game-next">Show me</button>
+        <button type="button" id="game-fresh" hidden>Write me a new one</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="score" id="score"></section>
+
   <section class="stress">
     <div>
       <h2>Now break 200 at once</h2>
-      <p>This sends 200 new answers through the gateway while the first two providers fail at random. Each strip is one answer, coloured by who wrote it.</p>
+      <p>This sends 200 new answers through the gateway while the first two providers fail at random. Each lamp is one answer, coloured by who wrote it.</p>
       <button type="button" id="stress">Break 200 answers</button>
       <dl id="tally" hidden>
         <div><dt>Finished</dt><dd id="t-whole"></dd></div>
-        <div><dt>Would have without the gateway</dt><dd id="t-alone"></dd></div>
+        <div><dt>Without the gateway</dt><dd id="t-alone"></dd></div>
         <div><dt>Identical to the unbroken text</dt><dd id="t-exact"></dd></div>
         <div><dt>Time for all of them</dt><dd id="t-ms"></dd></div>
       </dl>
@@ -88,10 +107,21 @@
 
   <section class="how">
     <h2>How a sentence survives</h2>
+    <figure>
+      <div class="splice" aria-hidden="true">
+        <span class="tag">The first model stops here</span>
+        <div class="line one"><i>the</i><i>amount</i><i>of</i><i>light</i><i>that</i><i>finally</i></div>
+        <span class="tag">The second one repeats six words, then goes on</span>
+        <div class="line two"><i class="again">the</i><i class="again">amount</i><i class="again">of</i><i class="again">light</i><i class="again">that</i><i class="again">finally</i><i>reaches</i><i>our</i><i>eyes</i></div>
+        <span class="tag">You read this</span>
+        <div class="line both"><i>the</i><i>amount</i><i>of</i><i>light</i><i>that</i><i>finally</i><i>reaches</i><i>our</i><i>eyes</i></div>
+      </div>
+      <figcaption class="sr">The first model stops after the words "the amount of light that finally". The second model repeats those six words and goes on with "reaches our eyes". The gateway removes the repeat, so the reader sees one sentence.</figcaption>
+    </figure>
     <ol>
-      <li><h3>Nothing is sent too early</h3><p>Until the first word arrives, a failed model can be swapped with no trace. Timeouts, 5xx errors, rate limits and retired models all count as failures.</p></li>
-      <li><h3>The half answer moves on</h3><p>If the connection drops later, everything you have already read goes to the next model as its own unfinished reply, with a request to repeat the last five words and carry on.</p></li>
-      <li><h3>The overlap is removed</h3><p>The gateway holds the new text back until it has matched those words against what was sent. That shows exactly where the two halves meet, even inside a word.</p></li>
+      <li><h3>Nothing is sent too early</h3><p>Until the first word arrives, a failed model is swapped with no trace. Timeouts, 5xx errors, rate limits and retired models all count as failures.</p></li>
+      <li><h3>The half answer moves on</h3><p>The next model gets everything you have read so far as its own unfinished reply. It is told the last six words, and asked to begin with them.</p></li>
+      <li><h3>The repeat is taken out</h3><p>The gateway holds the new text back until it finds those words. If the model went back to an earlier sentence instead, it is asked again before you see anything.</p></li>
       <li><h3>Half an answer never passes as whole</h3><p>If no model is left, the stream ends with an error and no end marker, so your code can tell.</p></li>
     </ol>
   </section>

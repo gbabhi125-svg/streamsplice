@@ -6,7 +6,7 @@ Simple failover happens before the first token: the request fails, so you send i
 
 **Live: https://streamsplice.vercel.app** Ask real models a question, pull the plug of the one that is writing, and watch the next one finish its sentence.
 
-[![The live page, a telephone switchboard: one cord was pulled and the next one is plugged in, finishing the sentence](cmd/server/static/share.png)](https://streamsplice.vercel.app)
+[![The live page, a yellow switchboard desk: the first cord was pulled out, the second is in the jack, and 200 lamps show which model wrote each word](cmd/server/static/share.png)](https://streamsplice.vercel.app)
 
 ## See it break and recover
 
@@ -83,7 +83,7 @@ caller -> key check -> rate limit -> route -> circuit breaker -> provider A
 
 1. **Before the first token** nothing is sent to the caller, so a failed provider can be swapped without a trace. HTTP errors, timeouts, dropped connections and error events all count. So does a 400 saying the model has been retired.
 2. **After the first token** the text sent so far goes to the next provider as an assistant turn, with an instruction to continue it. The caller sees one stream with one id. A comment line in the stream marks the join.
-3. **At the join** the next provider is asked to repeat the last five words first. That shows exactly where the two texts meet, even inside a word. The gateway holds those words back, checks them against what was sent, and removes them. If the model starts the whole answer again, that is removed too.
+3. **At the join** the next provider is told the last six words and asked to begin with them. That shows exactly where the two texts meet, even inside a word. The gateway holds the new text back, finds those words, and removes them, also when the model says something else first or starts the whole answer again. If the model goes back to an earlier sentence, it is asked once more before the caller sees anything.
 4. **Circuit breakers** stop calls to a provider after 3 failures in a row and let one test request through after 20 seconds. A 429 with `Retry-After` closes that provider for as long as it asked.
 5. **An answer that cannot be finished is never marked as finished.** The caller gets an error event and no `[DONE]`.
 
