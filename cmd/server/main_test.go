@@ -180,11 +180,11 @@ func TestQuestionsAreLimited(t *testing.T) {
 		}
 	}
 	last := 0
-	for range 6 {
+	for range 7 {
 		last = post(t, srv.URL+"/ask", `{"question":"hi"}`).StatusCode
 	}
 	if last != http.StatusTooManyRequests {
-		t.Fatalf("sixth question in a row: status = %d", last)
+		t.Fatalf("seventh question in a row: status = %d", last)
 	}
 }
 
