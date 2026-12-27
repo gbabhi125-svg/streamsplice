@@ -89,6 +89,20 @@ caller -> key check -> rate limit -> route -> circuit breaker -> provider A
 
 A caller's own mistakes, a caller's bad key and a caller hanging up do not count against a provider.
 
+## How good are the joins?
+
+On 28 December 2026, 97 real answers were cut at random places and finished by another model (GPT-OSS 120B, Gemini Flash-Lite and GPT-OSS 20B, in turn). Every join was checked, one by one:
+
+| | |
+| --- | --- |
+| Repeats itself, breaks a word or starts again | 0 of 97 |
+| Correct but clumsy, such as a comma where a new sentence should start | 2 of 97 |
+| Median takeover time | 0.36 s |
+
+The first version got 10 of 34 wrong. Two changes fixed that: the next model is told the exact words where it must begin, instead of being asked to repeat "the last five words", and a model that goes back to an earlier sentence is asked again before the caller sees anything.
+
+To run the test yourself, open [the join test](https://streamsplice.vercel.app/jointest.html?n=5), or `/jointest.html` on your own copy with `GROQ_API_KEY` and `GEMINI_API_KEY` set.
+
 ## Running it
 
 - **Reload:** send `SIGHUP` after editing the config, for example to swap a retired model. Running answers finish on the old config, open circuits are remembered, and a broken file is refused.

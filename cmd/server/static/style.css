@@ -146,7 +146,12 @@ section > p, section > div > p { max-width: 40rem; margin-top: .875rem; }
 #game-status { min-height: 4.5em; font-weight: 600; font-size: 1.125rem; margin-top: 1rem; max-width: 40rem; }
 .row { display: flex; flex-wrap: wrap; gap: .625rem; margin-top: .75rem; }
 #game-next { background: var(--ink); color: var(--yellow); }
-.score:empty { display: none; }
+.score { display: grid; gap: 1.5rem; border-top: 6px solid var(--ink); }
+.samples h3:not(:first-child) { margin-top: 2rem; }
+.samples p { max-width: none; margin-top: .625rem; font-size: clamp(1.25rem, 1rem + 1vw, 1.75rem); font-weight: 640; font-stretch: 82%; line-height: 1.3; }
+.samples [data-p="a"] { color: var(--a); }
+.samples [data-p="b"] { color: var(--b); }
+.samples [data-p="c"] { color: var(--c); }
 
 /* The overlap, drawn with the words themselves: equal words share a column. */
 figure { margin: 1.75rem 0 0; }
@@ -203,7 +208,7 @@ td { padding: .125rem 0 .75rem; }
   .stress { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1.75rem 3.5rem; }
   .limits { display: grid; grid-template-columns: 5fr 7fr; column-gap: 3.5rem; }
   .limits::before { grid-column: 1 / -1; }
-  .game { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 3.5rem; }
+  .game, .score { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 3.5rem; }
   #game-text { min-height: 17rem; }
   .limits h2 { grid-row: 2 / 4; }
   .limits p { grid-column: 2; margin-top: 0; }
