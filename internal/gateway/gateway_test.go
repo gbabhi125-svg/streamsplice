@@ -198,6 +198,42 @@ func TestSurvivesTwoBreaksInOneAnswer(t *testing.T) {
 	}
 }
 
+// A model that goes back to an earlier sentence is asked once more, and nobody
+// sees the first try.
+func TestLostModelIsAskedAgain(t *testing.T) {
+	const start, end = "Air is let out and seawater is allowed to flood in through the valves; the", " boat sinks."
+	tries := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		say := func(text string) {
+			fmt.Fprintf(w, "data: {\"id\":\"x\",\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", text)
+			w.(http.Flusher).Flush()
+		}
+		if !bytes.Contains(b, []byte("cut off")) {
+			say(start)
+			panic(http.ErrAbortHandler)
+		}
+		if !bytes.Contains(b, []byte(`flood in through the valves; the\n`)) {
+			t.Errorf("the model was not told where it stopped: %s", b)
+		}
+		if tries++; tries == 1 {
+			say("seawater is allowed to flood in, which makes the boat heavier than before.")
+		} else {
+			say("in through the valves; the" + end)
+		}
+		fmt.Fprint(w, "data: {\"id\":\"x\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	e := setup(t, func(c *config.Config) {
+		c.Providers = map[string]config.Provider{"one": {BaseURL: srv.URL}, "two": {BaseURL: srv.URL}}
+		c.Routes = map[string][]config.Target{"m": {{Provider: "one", Model: "m"}, {Provider: "two", Model: "m"}}}
+	}, "ok")
+	r := e.post(ask("hi"))
+	if r.text != start+end || !r.done || tries != 2 || strings.Count(r.raw, ": spliced from=") != 1 {
+		t.Fatalf("tries=%d done=%v text=%q", tries, r.done, r.text)
+	}
+}
+
 func TestJoinSpendsTheCallersTokenLimitOnce(t *testing.T) {
 	for _, c := range []struct{ limit, sent, want int }{
 		{500, 400, 400}, // 400 bytes is about 100 tokens

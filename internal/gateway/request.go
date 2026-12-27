@@ -3,15 +3,33 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 )
 
 // continuePrompt asks the next model to pick up a half-finished answer. The
 // repeated words show exactly where the two texts meet, including whether a
-// space belongs there. The gateway removes them again.
-const continuePrompt = "Your previous reply was cut off by a network error. " +
-	"Start by repeating its last five words exactly as written, then carry straight on. " +
-	"If it stopped inside a sentence, finish that same sentence first, so that it reads as if nothing happened. " +
-	"Keep to the length it was heading for. Do not repeat or summarise anything else, and do not mention the interruption."
+// space belongs there. The gateway removes them again. Quoting them matters:
+// asked only for "the last five words", small models often pick the wrong ones.
+const continuePrompt = "Your previous reply was cut off by a network error, right after these words:\n\n%s\n\n" +
+	"Begin with exactly those words, then carry straight on from there. " +
+	"If they stop inside a sentence or a word, finish it first, so that it reads as if nothing happened. " +
+	"Keep to the length the reply was heading for. " +
+	"Do not go back to anything before those words, do not add a summary, and do not mention the interruption."
+
+const repeatWords = 6
+
+// lastWords returns the end of text, starting at a word.
+func lastWords(text string, n int) string {
+	at := len(strings.TrimRight(text, " \n\t"))
+	for range n {
+		at = strings.LastIndexAny(strings.TrimRight(text[:at], " \n\t"), " \n\t")
+		if at < 0 {
+			return text
+		}
+	}
+	return text[at+1:]
+}
 
 // bytesPerToken is a rough average for English, used to work out how much of
 // the caller's token limit is already spent. minBudget leaves room to finish.
@@ -80,7 +98,7 @@ func (r *chatRequest) bodyFor(model, sent string) ([]byte, error) {
 		}
 		out["messages"] = append(msgs,
 			map[string]string{"role": "assistant", "content": sent},
-			map[string]string{"role": "user", "content": continuePrompt},
+			map[string]string{"role": "user", "content": fmt.Sprintf(continuePrompt, lastWords(sent, repeatWords))},
 		)
 		for _, k := range []string{"max_tokens", "max_completion_tokens"} {
 			var limit int

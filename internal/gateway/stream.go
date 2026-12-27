@@ -22,6 +22,10 @@ const writeTimeout = 30 * time.Second
 var (
 	doneData      = []byte("[DONE]")
 	errCallerLeft = errors.New("caller left")
+
+	// errLostPlace means that a model asked to continue went back to an earlier
+	// part of the answer. Nothing of it has been sent, so it can be asked again.
+	errLostPlace = &failure{reason: "lost_place"}
 )
 
 // chunk is the part of a streamed completion the gateway looks at.
@@ -105,7 +109,10 @@ func (g *Gateway) stream(ctx context.Context, w http.ResponseWriter, x *exchange
 
 	outcome := "failed"
 	settled := g.attempts(ctx, x, targets, func(t config.Target, key string, own bool, permit *breaker.Permit) *failure {
-		err, f := g.relay(ctx, x, a, t, key, own)
+		err, f := g.relay(ctx, x, a, t, key, own, false)
+		if f == errLostPlace {
+			err, f = g.relay(ctx, x, a, t, key, own, true)
+		}
 		switch {
 		case err != nil || ctx.Err() == context.Canceled:
 			permit.Release()
@@ -156,8 +163,9 @@ func (g *Gateway) interrupt(a *answer, msg string) {
 
 // relay copies one target's stream to the caller. It returns errCallerLeft
 // when the caller is gone, a failure when the target is at fault, or neither
-// when the answer is complete.
-func (g *Gateway) relay(parent context.Context, x *exchange, a *answer, t config.Target, key string, own bool) (error, *failure) {
+// when the answer is complete. With again set, this is the second time the same
+// target is asked to continue, and its text is used wherever it starts.
+func (g *Gateway) relay(parent context.Context, x *exchange, a *answer, t config.Target, key string, own, again bool) (error, *failure) {
 	resuming := a.committed
 	sent := a.text.String()
 	body, err := x.req.bodyFor(t.Model, sent)
@@ -187,6 +195,9 @@ func (g *Gateway) relay(parent context.Context, x *exchange, a *answer, t config
 	begin := func() error {
 		started = true
 		first.Stop()
+		if again {
+			return nil // the caller has already heard about this target
+		}
 		x.current().First = x.now()
 		if resuming {
 			a.splices++
@@ -231,7 +242,14 @@ func (g *Gateway) relay(parent context.Context, x *exchange, a *answer, t config
 			if !started {
 				return nil, &failure{reason: "empty_stream"}
 			}
-			if rest := join.Flush(); rest != "" {
+			rest := join.Flush()
+			if join.Lost() {
+				if !again {
+					return nil, errLostPlace
+				}
+				rest = join.Anyway()
+			}
+			if rest != "" {
 				if err := a.event(a.textChunk(rest)); err != nil {
 					return err, nil
 				}
@@ -270,6 +288,13 @@ func (g *Gateway) relay(parent context.Context, x *exchange, a *answer, t config
 			text = join.Push(text)
 			if c.finished() {
 				text += join.Flush()
+			}
+			if join.Lost() {
+				if !again {
+					g.metrics.Inc("gateway_lost_place_total", "target", t.ID())
+					return nil, errLostPlace
+				}
+				text = join.Anyway()
 			}
 			if data, err = a.rewrite(data, text); err != nil {
 				return nil, &failure{reason: "bad_chunk"}

@@ -26,6 +26,7 @@ type Real struct {
 const (
 	maxAnswer    = 700 // tokens, including any hidden reasoning
 	perCharacter = 11 * time.Millisecond
+	unpaced      = 90 // characters: the gateway compares these before anyone sees them
 	instructions = "Answer in plain text without markdown, in one paragraph of about 110 words."
 )
 
@@ -79,12 +80,17 @@ func (l *Live) Relay(provider string, real Real) http.Handler {
 			fail(w, status, "refused")
 			return
 		}
-		pace(w, r.Context(), dead, real.Model, sse.NewReader(resp.Body))
+		free := 0
+		if resumed(msgs) {
+			free = unpaced
+		}
+		pace(w, r.Context(), dead, real.Model, sse.NewReader(resp.Body), free)
 	})
 }
 
-// pace passes on the text of a stream one word at a time.
-func pace(w http.ResponseWriter, ctx context.Context, dead <-chan struct{}, model string, in *sse.Reader) {
+// pace passes on the text of a stream one word at a time, the first few
+// characters of it without waiting.
+func pace(w http.ResponseWriter, ctx context.Context, dead <-chan struct{}, model string, in *sse.Reader, free int) {
 	var out *stream
 	reason := ""
 	for {
@@ -110,7 +116,12 @@ func pace(w http.ResponseWriter, ctx context.Context, dead <-chan struct{}, mode
 				out = startStream(w, "real", model)
 			}
 			for _, t := range tokenize(text) {
-				if !wait(ctx, dead, time.Duration(len(t))*perCharacter) {
+				delay := time.Duration(len(t)) * perCharacter
+				if free > 0 {
+					free -= len(t)
+					delay = 0
+				}
+				if !wait(ctx, dead, delay) {
 					return
 				}
 				out.send(map[string]string{"content": t}, nil)
