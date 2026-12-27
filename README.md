@@ -4,6 +4,8 @@ An OpenAI-compatible gateway in Go that finishes an answer when the model provid
 
 Simple failover happens before the first token: the request fails, so you send it somewhere else. The harder case is a stream that breaks after 200 words. The reader already has half an answer, and a retry would start again from the top. StreamSplice hands the half-finished text to the next provider, asks it to carry on, removes any words it repeats, and keeps the same stream open.
 
+**Live: https://streamsplice.vercel.app** Start an answer, kill the provider while it writes, and watch the next one finish it.
+
 ## See it break and recover
 
 No API keys needed. Works on Windows, macOS and Linux with Go 1.24 or newer.
