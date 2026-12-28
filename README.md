@@ -20,7 +20,7 @@ This starts the gateway and a fake provider that fails on purpose, then shows an
 
 To run the live page on your own machine, use `go run ./cmd/server` and open http://localhost:3000. You can unplug three providers while they write. The 3D switchboard is in `cmd/server/board`, and `npm install && npm run build` there rebuilds it. The Go build does not need Node.
 
-With `GROQ_API_KEY` and `GEMINI_API_KEY` set, the page also offers real models and takes your own question. Real answers are limited to 5 in a row and then 2 a minute for each visitor, and the server writes everything in the request except the question, so the page cannot be used as a free API.
+With `GROQ_API_KEY` and `GEMINI_API_KEY` set, the page also offers real models and takes your own question. Real answers are limited to 6 a minute for each visitor, and the server writes everything in the request except the question, so the page cannot be used as a free API.
 
 ## Results
 
